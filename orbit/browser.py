@@ -192,6 +192,8 @@ class Browsers:
             locale, timezone = await asyncio.to_thread(exit_region, proxy)
             proxy_args, launch_env = proxy_options(proxy)
             profile = self.store.profile(env.id)
+            # 首次设置搜索引擎会重载新标签页，可能打断紧随其后的首次导航。
+            startup = "--restore-last-session" if profile.exists() else "about:blank"
             setup_search = await asyncio.to_thread(needs_search_setup, profile)
             rename = await asyncio.to_thread(uses_default_name, profile)
             if self.driver is None:
@@ -220,13 +222,13 @@ class Browsers:
                     "--disable-renderer-backgrounding",
                     "--disable-sync",
                     *(["--headless", "--hide-scrollbars", "--mute-audio"] if headless else []),
-                    "--restore-last-session",
                     f"--lang={locale}",
                     "--use-angle=swiftshader",
                     f"--fingerprint={env.seed}",
                     f"--fingerprint-platform={env.platform}",
                     f"--fingerprint-locale={locale}",
                     f"--fingerprint-timezone={timezone}",
+                    startup,
                 ],
                 timeout=START_TIMEOUT_MS,
             )

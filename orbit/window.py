@@ -42,7 +42,7 @@ def suggested_name(environments: list[Environment]) -> str:
 
 STATUSES = {
     "generating": "生成中", "stopped": "已停止", "starting": "启动中", "running": "运行中",
-    "stopping": "停止中", "exited": "浏览器已退出", "deleting": "删除中",
+    "stopping": "停止中", "exited": "浏览器已退出", "deleting": "删除中", "resetting": "重置中",
 }
 
 OBSERVED_FIELDS = (
@@ -503,7 +503,7 @@ class MainWindow(QMainWindow):
         color = "#949ba7"
         if state == "running":
             color = "#23af69"
-        elif state in ("starting", "stopping", "deleting", "generating"):
+        elif state in ("starting", "stopping", "deleting", "generating", "resetting"):
             color = "#e98a10"
         item.setToolTip(f"{env.number}  {env.name} · {STATUSES[state]}")
         row = self.env_list.itemWidget(item)
@@ -610,7 +610,8 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         for text, callback, enabled in (
             ("启动", self.start_environment, idle), ("停止", self.stop_environment, state == "running"),
-            ("编辑", self.edit_environment, idle), ("删除", self.delete_environment, idle),
+            ("编辑", self.edit_environment, idle), ("重置", self.reset_environment, idle),
+            ("删除", self.delete_environment, idle),
         ):
             action = menu.addAction(text)
             action.setEnabled(enabled)
@@ -638,18 +639,29 @@ class MainWindow(QMainWindow):
                 except Exception as error:
                     self.operation_failed(env.id, "edit", str(error))
 
+    def confirm_environment_action(self, verb: str, message: str) -> bool:
+        box = QMessageBox(
+            QMessageBox.Icon.Question, f"{verb}环境", message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self,
+        )
+        box.button(QMessageBox.StandardButton.Yes).setText(verb)
+        box.button(QMessageBox.StandardButton.Cancel).setText("取消")
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def reset_environment(self) -> None:
+        env = self.current()
+        if env and self.state(env) in ("stopped", "exited"):
+            message = f"清空环境 {env.number} 的全部浏览器数据和标签页？指纹种子保留。此操作无法撤销。"
+            if self.confirm_environment_action("重置", message):
+                self.browser_changed(env.id, "resetting", None)
+                self.worker.submit("reset", env)
+
     def delete_environment(self) -> None:
         env = self.current()
         if env and self.state(env) in ("stopped", "exited"):
-            box = QMessageBox(
-                QMessageBox.Icon.Question, "删除环境",
-                f"删除环境 {env.number} 及其浏览器数据？此操作无法撤销。",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self,
-            )
-            box.button(QMessageBox.StandardButton.Yes).setText("删除")
-            box.button(QMessageBox.StandardButton.Cancel).setText("取消")
-            box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-            if box.exec() == QMessageBox.StandardButton.Yes:
+            message = f"删除环境 {env.number} 及其浏览器数据？此操作无法撤销。"
+            if self.confirm_environment_action("删除", message):
                 self.browser_changed(env.id, "deleting", None)
                 self.worker.submit("delete", env)
 
@@ -683,7 +695,8 @@ class MainWindow(QMainWindow):
                 break
 
     def operation_failed(self, env_id: int, action: str, error: str) -> None:
-        verbs = {"start": "启动", "stop": "停止", "delete": "删除", "edit": "编辑", "create": "新建", "close": "关闭"}
+        verbs = {"start": "启动", "stop": "停止", "reset": "重置", "delete": "删除",
+                 "edit": "编辑", "create": "新建", "close": "关闭"}
         if action == "delete":
             self.reload()
         message = "指纹生成失败。" if action == "generate" else f"{verbs[action]}环境失败。"

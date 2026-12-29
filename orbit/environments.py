@@ -96,6 +96,11 @@ class EnvironmentStore:
     def profile(self, env_id: int) -> Path:
         return self.profiles / f"{env_id:06d}"
 
+    def reset(self, env_id: int) -> None:
+        profile = self.profile(env_id)
+        if profile.exists():
+            shutil.rmtree(profile)
+
     def delete(self, env_id: int) -> None:
         profile = self.profile(env_id)
         parked = profile.with_suffix(".deleting")

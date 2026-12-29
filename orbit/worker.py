@@ -62,6 +62,9 @@ class BrowserWorker(QThread):
             elif action == "stop":
                 await self.browsers.stop(env.id)
                 self.changed.emit(env.id, "stopped", None)
+            elif action == "reset":
+                await asyncio.to_thread(self.store.reset, env.id)
+                self.changed.emit(env.id, "stopped", None)
             elif action == "delete":
                 await asyncio.to_thread(self.store.delete, env.id)
                 self.changed.emit(env.id, "deleted", None)

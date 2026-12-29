@@ -6,10 +6,30 @@ from time import monotonic
 
 import pytest
 
-from orbit.browser import Browsers
+from orbit.browser import Browsers, exit_region
 from orbit.environments import EnvironmentStore
 
 from conftest import browser_pids, local_origin
+
+
+def test_default_region_follows_exit_on_restart(kernel, tmp_path):
+    async def run():
+        store = EnvironmentStore(tmp_path)
+        store.create("自动地区", True)
+        env = store.list()[0]
+        browsers = Browsers(kernel, store, lambda _: None)
+        try:
+            for _ in range(2):
+                locale, zone = await asyncio.to_thread(exit_region)
+                result = await browsers.start(env)
+                assert (result["language"], result["timezone"]) == (locale, zone)
+                assert result["region"] == result["exitCountry"] == locale.split("-")[1]
+                await browsers.stop(env.id)
+            assert store.list()[0].locale == "auto"
+        finally:
+            await browsers.close()
+
+    asyncio.run(run())
 
 
 async def wait_for_cleanup(kernel: Path, baseline: set[int]) -> None:

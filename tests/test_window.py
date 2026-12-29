@@ -40,8 +40,10 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
             dialog = QApplication.activeModalWidget()
             dialog.name.setText("可复制的环境")
             dialog.mode.setCurrentIndex(1)
-            dialog.region.setCurrentIndex(2)
+            default_region = dialog.region.currentData()
+            dialog.region.setCurrentText("英国")
             dialog.accept()
+            assert default_region == ("auto", "auto")
 
         QTimer.singleShot(0, create)
         new_button = window.findChild(type(window.start_button), "newEnvironment")
@@ -74,18 +76,20 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
         expected = {label: values[key] for _, fields in OBSERVED_FIELDS for label, key in fields}
         measured = {}
         for row in range(window.actual.rowCount()):
-            if window.actual.item(row, 1) is not None:
-                measured[window.actual.item(row, 0).text()] = window.actual.copy_value(row)
+            if window.actual.item(row, 2) is not None:
+                measured[window.actual.item(row, 1).text()] = window.actual.copy_value(row)
         assert measured == expected
         assert measured["GPU 厂商"] and measured["GPU 渲染器"]
-        version_row = next(
+        qtbot.mouseClick(window.facts["内核版本"], Qt.MouseButton.LeftButton)
+        assert QApplication.clipboard().text() == values["version"]
+        language_row = next(
             row for row in range(window.actual.rowCount())
-            if window.actual.item(row, 0).text() == "内核版本"
+            if window.actual.item(row, 1) and window.actual.item(row, 1).text() == "系统语言"
         )
         window.actual.setFocus()
-        window.actual.setCurrentCell(version_row, 1)
+        window.actual.setCurrentCell(language_row, 2)
         qtbot.keyClick(window.actual, Qt.Key.Key_C, modifier=Qt.KeyboardModifier.ControlModifier)
-        qtbot.waitUntil(lambda: QApplication.clipboard().text() == values["version"])
+        qtbot.waitUntil(lambda: QApplication.clipboard().text() == values["language"])
 
         qtbot.mouseClick(window.stop_button, Qt.MouseButton.LeftButton)
         qtbot.waitUntil(lambda: window.state(env) == "stopped", timeout=30_000)

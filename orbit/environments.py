@@ -8,6 +8,7 @@ from pathlib import Path
 
 # 每个选项保存为具体语言和时区，已建环境不受选项调整影响。
 REGIONS = (
+    ("自动跟随出口 IP", "auto", "auto"),
     ("中国大陆", "zh-CN", "Asia/Shanghai"),
     ("美国（纽约）", "en-US", "America/New_York"),
     ("英国", "en-GB", "Europe/London"),
@@ -58,7 +59,7 @@ class EnvironmentStore:
         with self.connect() as db:
             return [Environment(**row) for row in db.execute("SELECT * FROM environments ORDER BY id")]
 
-    def create(self, name: str, headless: bool, locale: str, timezone: str) -> int:
+    def create(self, name: str, headless: bool, locale: str = "auto", timezone: str = "auto") -> int:
         seed = secrets.randbelow(2**32 - 1) + 1
         with self.connect() as db:
             result = db.execute(

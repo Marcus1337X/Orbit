@@ -1,10 +1,32 @@
 import asyncio
+import json
+import re
+from http.client import HTTPException
 from pathlib import Path
 from typing import Callable
+from urllib.request import urlopen
 
+from langcodes import Language
 from patchright.async_api import BrowserContext, async_playwright
 
 from .environments import Environment, EnvironmentStore
+
+
+def exit_region() -> tuple[str, str]:
+    url = "https://ipwho.is/?fields=success,country_code,timezone.id"
+    try:
+        with urlopen(url, timeout=8) as response:
+            data = json.load(response)
+        if data["success"] is not True:
+            raise ValueError("地区服务未返回结果")
+        country = data["country_code"]
+        zone = data["timezone"]["id"]
+        if not re.fullmatch("[A-Z]{2}", country) or not re.fullmatch(r"[A-Za-z0-9_+/-]+", zone):
+            raise ValueError("地区数据无效")
+        language = Language.get(f"und-{country}").maximize().language
+        return f"{language}-{country}", zone
+    except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
+        raise RuntimeError("无法识别出口 IP 地区，请检查网络后重试，或编辑环境手动选择地区。") from error
 
 
 PROBE_URL = "http://127.0.0.1/orbit-fingerprint"
@@ -66,6 +88,9 @@ class Browsers:
             raise RuntimeError("该环境已启动或正在启动。")
         self.starting.add(env.id)
         try:
+            locale, timezone = env.locale, env.timezone
+            if locale == "auto":
+                locale, timezone = await asyncio.to_thread(exit_region)
             async with self.driver_lock:
                 if self.driver is None:
                     self.driver = await async_playwright().start()
@@ -79,13 +104,15 @@ class Browsers:
                     "--enable-unsafe-swiftshader",
                     f"--fingerprint={env.seed}",
                     f"--fingerprint-platform={env.platform}",
-                    f"--fingerprint-locale={env.locale}",
-                    f"--fingerprint-timezone={env.timezone}",
+                    f"--fingerprint-locale={locale}",
+                    f"--fingerprint-timezone={timezone}",
                 ],
                 timeout=25_000,
             )
             try:
                 values = await read_fingerprint(context)
+                if env.locale == "auto":
+                    values["exitCountry"] = locale.split("-")[1]
                 if not context.browser.is_connected():
                     raise RuntimeError("浏览器在启动时退出。")
             except BaseException:

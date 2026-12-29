@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
-from .environments import MAX_ENVIRONMENTS, Environment, EnvironmentStore
+from .environments import MAX_ENVIRONMENTS, Environment, EnvironmentStore, suggested_name
 from .proxy import PROTOCOLS, ExitInfo, Proxy, check_exit
 from .worker import BrowserWorker
 
@@ -31,14 +31,6 @@ def icon(name: str, color: str = "#475569") -> QIcon:
     with QPainter(pixmap) as painter:
         renderer.render(painter)
     return QIcon(pixmap)
-
-
-def suggested_name(environments: list[Environment]) -> str:
-    names = {env.name for env in environments}
-    number = len(environments) + 1
-    while f"环境 {number:02d}" in names:
-        number += 1
-    return f"环境 {number:02d}"
 
 
 STATUSES = {
@@ -505,6 +497,7 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.close)
         self.build()
         self.reload()
+        self.worker.environment_changed.connect(self.flow_environment_changed)
         self.worker.start()
 
     def build(self) -> None:
@@ -626,6 +619,7 @@ class MainWindow(QMainWindow):
         self.generating = GenerationView()
         self.detail.addWidget(self.generating)
         self.flows = FlowView(self)
+        self.flows.load_list()
         self.pages.addWidget(self.flows)
         for index, tab in enumerate(self.title_bar.tabs):
             tab.clicked.connect(lambda checked, i=index: self.pages.setCurrentIndex(i))
@@ -719,11 +713,18 @@ class MainWindow(QMainWindow):
                 selected_row = row
         self.env_list.setCurrentRow(selected_row)
         self.env_list.blockSignals(False)
-        self.flows.sync_environments()
         self.refresh_detail()
 
+    def flow_environment_changed(self, key):
+        for item in list(self.states):
+            if self.states[item] == "workflow":
+                self.states.pop(item)
+        if key:
+            self.states[key] = "workflow"
+        self.reload(key or None)
+
     def browser_available(self) -> bool:
-        return not any(state in ("generating", "starting", "running", "stopping", "workflow")
+        return not self.flows.phase and not any(state in ("generating", "starting", "running", "stopping", "workflow")
                        for state in self.states.values())
 
     def refresh_detail(self) -> None:
@@ -782,6 +783,8 @@ class MainWindow(QMainWindow):
             return
         self.env_list.setCurrentItem(item)
         env = self.current()
+        if self.flows.phase:
+            return
         state = self.state(env)
         idle = state in ("stopped", "exited")
         menu = QMenu(self)

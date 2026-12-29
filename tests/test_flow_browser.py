@@ -21,18 +21,27 @@ def test_flow_browser(qtbot, kernel, tmp_path, headless):
         wait.inputs["duration"] = "0.1"
         last = Step.new("open")
         last.inputs["url"] = "{{当前网址}}next"
-        FlowStore(store).save(Flow("测试", [first, wait, last], {"站点": origin}))
+        use = Step.new("environment")
+        use.inputs.update(action="使用已有环境", match="浏览")
+        launch = Step.new("environment")
+        launch.inputs.update(action="启动环境", launch="无头" if headless else "有头")
+        FlowStore(store).save(Flow("测试", [use, launch, first, wait, last], {"站点": origin}))
         window = MainWindow(kernel, store)
         view = window.flows
         worker = window.worker
         try:
             window.show()
             window.title_bar.tabs[1].click()
-            view.mode.setCurrentIndex(int(headless))
             view.single_button.click()
             assert not window.browser_available()
             qtbot.waitUntil(lambda: view.phase in ("已暂停", ""), timeout=90000)
             assert view.phase == "已暂停", view.logs.toPlainText()
+            assert not worker.browsers.contexts
+            for step in (launch, first):
+                view.single_button.click()
+                qtbot.waitUntil(lambda: view.items[step.id].text(1) == "成功" and view.phase == "已暂停"
+                                or not view.phase, timeout=90000)
+                assert view.phase == "已暂停", view.logs.toPlainText()
             assert view.items[first.id].text(1) == "成功"
             assert view.items[wait.id].text(1) == "等待中"
             view.single_button.click()
@@ -44,9 +53,10 @@ def test_flow_browser(qtbot, kernel, tmp_path, headless):
             assert window.browser_available() and not worker.browsers.contexts
             assert bool(store.list()[0].headless) != headless
 
-            view.flow.steps[1].inputs["duration"] = "60"
-            view.flow.steps[1].timeout = 90
-            view.start(wait.id)
+            view.flow.steps[2].enabled = False
+            view.flow.steps[3].inputs["duration"] = "60"
+            view.flow.steps[3].timeout = 90
+            view.start(use.id)
             qtbot.waitUntil(lambda: view.items[wait.id].text(1) == "执行中" or not view.phase, timeout=90000)
             assert view.phase == "运行中", view.logs.toPlainText()
             assert view.items[first.id].text(1) == "跳过"

@@ -147,3 +147,11 @@ class EnvironmentStore:
             raise
         if moved:
             shutil.rmtree(parked)
+
+
+def suggested_name(environments: list[Environment]) -> str:
+    names = {env.name for env in environments}
+    number = len(environments) + 1
+    while f"环境 {number:02d}" in names:
+        number += 1
+    return f"环境 {number:02d}"

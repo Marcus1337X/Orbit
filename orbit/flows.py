@@ -12,6 +12,7 @@ from uuid import uuid4
 from .branches import COMPARE, TESTS, branch_fields, condition, loop, loop_control, loop_fields
 from .data_nodes import READ_TYPES, WAIT_TYPES, read_data, read_fields, wait_fields, wait_for
 from .environments import EnvironmentStore
+from .flow_environment import ENV_ACTIONS, environment_action, environment_fields
 from .keyboard import KEY_OPTIONS, key_action, key_fields, required
 from .pages import OPERATIONS, browser_action, page_fields
 from .mouse import (
@@ -53,6 +54,13 @@ async def open_url(run, url):
 
 
 NODES = {
+    "environment": Node("环境操作", "orbit", {
+        "action": Parameter("操作", "创建环境", str, ENV_ACTIONS),
+        "name": Parameter("环境名称", "", str),
+        "mode": Parameter("运行方式", "有头", str, ("有头", "无头")),
+        "match": Parameter("编号或名称", "", required),
+        "launch": Parameter("运行方式", "跟随环境", str, ("跟随环境", "有头", "无头")),
+    }, environment_action, environment_fields),
     "open": Node("打开网页", "globe", {"url": Parameter("网址", "https://www.google.com/", web_url)}, open_url),
     "wait": Node("等待", "clock", {
         "condition": Parameter("等待方式", "固定时间", str, WAIT_TYPES),
@@ -154,8 +162,11 @@ class Step:
     @classmethod
     def new(cls, kind):
         node = NODES[kind]
-        return cls(kind, node.title, {k: p.default for k, p in node.inputs.items()
+        step = cls(kind, node.title, {k: p.default for k, p in node.inputs.items()
                                      if k not in DEFAULTS.get(kind, {})})
+        if kind == "environment":
+            step.timeout = 120
+        return step
 
     @classmethod
     def load(cls, data):
@@ -390,6 +401,8 @@ class FlowRun:
             self.report(step, "执行中")
             started = monotonic()
             try:
+                if self.page is None and step.kind in ("mouse", "browser", "data", "keyboard", "open"):
+                    raise ValueError("请先添加启动环境步骤")
                 params = step.parameters(self.variables)
                 async with asyncio.timeout(step.timeout) as self.deadline:
                     value = await NODES[step.kind].execute(self, **params)

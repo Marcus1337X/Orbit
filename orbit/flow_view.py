@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from .flows import Flow, FlowStore, DEFAULTS, NODES, RunEvent, Step, walk
 from .mouse import selector
-from .window import ART, SIDEBAR_WIDTH, TitleBar, icon, mode_name
+from .window import ART, SIDEBAR_WIDTH, TitleBar, icon
 
 
 KEY = Qt.ItemDataRole.UserRole
@@ -23,7 +23,7 @@ HELP = {
     "全局默认": "设置所有流程共用的操作参数。单独改过的步骤保留自己的设置。",
     "变量": "保存流程中要重复使用的值。用 {{名称}} 引用。",
     "添加步骤": "在流程末尾添加操作。右键已有步骤可在前后插入。",
-    "运行": "用所选环境从头运行，完成后自动关闭浏览器。",
+    "运行": "从头运行当前流程，环境由流程步骤决定。",
     "单步": "只执行一个步骤，然后暂停。再次点击可执行下一步。",
     "暂停": "暂停等待和后续步骤。正在执行的鼠标动作或网页请求会先完成。",
     "继续": "从暂停位置继续运行，直到结束或再次暂停。",
@@ -136,7 +136,6 @@ class FlowView(QWidget):
         self.build_controls(right)
         self.build_editor(right)
         self.build_log(right)
-        self.load_list()
         window.worker.progress.connect(self.progress)
         window.worker.flow_finished.connect(self.finished)
         window.worker.picked.connect(self.picked)
@@ -166,15 +165,7 @@ class FlowView(QWidget):
 
     def build_controls(self, parent):
         top = bar(parent, "summary", 56)
-        self.env = combo()
-        self.env.setMinimumWidth(108)
-        self.env.setPlaceholderText("选择环境")
-        self.env.currentIndexChanged.connect(self.env_changed)
-        self.mode = combo()
-        self.mode.addItems([mode_name(False), mode_name(True)])
-        self.mode.setFixedWidth(78)
-        top.addWidget(self.env, 1)
-        top.addWidget(self.mode)
+        top.addStretch()
         top.addWidget(QLabel("间隔", objectName="muted"))
         self.interval = duration(0)
         self.interval.setToolTip("相邻步骤之间等待的秒数。调到 0 可关闭。")
@@ -684,6 +675,9 @@ class FlowView(QWidget):
                 more.setIcon(icon("chevron-down" if expanded else "chevron-right"))
 
         def update(key, value):
+            if key == "action" and not global_edit and kind in ("environment", "browser"):
+                if self.name_edit.text() in (*specs["action"].choices, node.title):
+                    self.name_edit.setText(value)
             data[key] = value
             refresh()
             changed()
@@ -762,6 +756,8 @@ class FlowView(QWidget):
                     browse.setToolTip("选择上传文件或保存位置。")
                     browse.triggered.connect(choose_file)
                     edit.setToolTip("填写完整路径和文件名。保存时请使用新文件名。")
+                elif kind == "environment":
+                    edit.setToolTip("填写编号、唯一名称或变量。" if key == "match" else "创建时留空可自动命名。")
                 elif key == "match":
                     edit.setToolTip("序号从 1 开始。标题和网址按包含的内容查找，只能匹配一个标签页。")
                 elif key == "prompt":
@@ -858,7 +854,10 @@ class FlowView(QWidget):
         dialog.deleteLater()
 
     def toggle_preview(self):
-        env = self.main.environments[self.env.currentData()]
+        env = self.preview_target()
+        if not env:
+            self.summary.setText("请先在环境页添加用于拾取的环境")
+            return
         if self.main.state(env) == "running":
             self.main.browser_changed(env.id, "stopping", None)
             self.main.worker.submit("stop", env)
@@ -868,7 +867,7 @@ class FlowView(QWidget):
             self.main.worker.submit("start", replace(env, headless=False))
 
     def pick(self, action, field):
-        env = self.main.environments.get(self.env.currentData())
+        env = self.preview_target()
         if not env or self.main.state(env) != "running":
             self.summary.setText("请先打开环境并进入目标网页")
             return
@@ -903,28 +902,16 @@ class FlowView(QWidget):
         self.main.raise_()
         self.main.activateWindow()
 
-    def sync_environments(self):
-        previous = self.env.currentData()
-        with QSignalBlocker(self.env):
-            self.env.clear()
-            for env in self.main.environments.values():
-                self.env.addItem(f"{env.name} · {env.number}", env.id)
-            self.env.setCurrentIndex(max(0, self.env.findData(previous)))
-        if self.env.currentData() != previous:
-            self.env_changed()
-
-    def env_changed(self):
-        env = self.main.environments.get(self.env.currentData())
-        if env:
-            self.mode.setCurrentIndex(int(env.headless))
-        self.refresh_controls()
+    def preview_target(self):
+        return next((env for env in self.main.environments.values()
+                     if self.main.state(env) == "running"), self.main.current())
 
     def refresh_controls(self):
         busy = bool(self.phase)
         available = self.main.browser_available()
-        env = self.main.environments.get(self.env.currentData())
+        env = self.preview_target()
         idle = env and self.main.state(env) in ("stopped", "exited")
-        can_start = bool(self.steps and idle and not busy and available)
+        can_start = bool(self.steps and not busy and available)
         self.sidebar.setEnabled(not busy)
         self.preferences.setEnabled(not busy)
         self.scripts.setEnabled(not busy)
@@ -932,8 +919,6 @@ class FlowView(QWidget):
             self.preview.setText("关闭环境" if env and self.main.state(env) == "running" else "打开环境")
             self.preview.setToolTip(HELP[self.preview.text()])
             self.preview.setEnabled(bool(env and ((idle and available) or self.main.state(env) == "running")))
-        self.env.setEnabled(not busy)
-        self.mode.setEnabled(not busy)
         for widget in (self.interval, self.add, self.variables, self.inspector):
             widget.setEnabled(bool(self.flow) and not busy)
         self.tree.setDragEnabled(not busy)
@@ -964,20 +949,19 @@ class FlowView(QWidget):
                     self.progress(RunEvent("失败", str(error), step.id, step.name))
                     self.fold_open()
                     return
-        env = replace(self.main.environments[self.env.currentData()], headless=bool(self.mode.currentIndex()))
         self.phase = "启动中"
         self.fold_open()
-        self.main.browser_changed(env.id, "workflow", None)
+        self.main.refresh_detail()
         with QSignalBlocker(self.tree):
             for step, active in plan:
                 item = self.items[step.id]
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
                 self.set_status(item, "等待中" if active else "跳过")
-        self.progress(RunEvent("启动中", f"{self.flow.name} · {env.name} · {mode_name(env.headless)}"))
+        self.progress(RunEvent("启动中", self.flow.name))
         snapshot = deepcopy(self.flow)
         for step, _ in walk(snapshot.steps):
             step.inputs = step.settings(self.defaults.get(step.kind))
-        self.main.worker.start_flow(env, snapshot, start, single)
+        self.main.worker.start_flow(snapshot, start, single)
 
     def fold_open(self):
         self.toggle_log.setChecked(True)
@@ -997,7 +981,7 @@ class FlowView(QWidget):
 
     def stop(self):
         if self.pick_field is not None:
-            self.main.worker.request_picker(self.env.currentData(), "取消")
+            self.main.worker.request_picker(None, "取消")
             return
         self.phase = "停止中"
         self.summary.setText(self.phase)
@@ -1031,4 +1015,4 @@ class FlowView(QWidget):
             if item.text(1) == "等待中":
                 self.progress(RunEvent("跳过", "", key, self.steps[key].name))
         self.progress(RunEvent(result))
-        self.refresh_controls()
+        self.main.refresh_detail()

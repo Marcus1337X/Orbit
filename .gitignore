@@ -1,0 +1,16 @@
+/.venv/
+/.pytest_cache/
+/.uv-cache/
+/.idea/
+/.vscode/
+/build/
+/dist/
+/runtime/
+/data/
+/logs/
+/profiles/
+__pycache__/
+*.py[cod]
+*.log
+*.sqlite3*
+*.zip

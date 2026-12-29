@@ -1,0 +1,123 @@
+import asyncio
+from pathlib import Path
+from typing import Callable
+
+from patchright.async_api import BrowserContext, async_playwright
+
+from .environments import Environment, EnvironmentStore
+
+
+PROBE_URL = "http://127.0.0.1/orbit-fingerprint"
+PROBE_SCRIPT = """() => {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    const debug = gl?.getExtension('WEBGL_debug_renderer_info');
+    return {
+        os: navigator.userAgentData?.platform ?? null,
+        userAgent: navigator.userAgent,
+        platform: navigator.platform,
+        screen: `${screen.width} × ${screen.height}`,
+        available: `${screen.availWidth} × ${screen.availHeight}`,
+        pixelRatio: devicePixelRatio,
+        cores: navigator.hardwareConcurrency,
+        memory: navigator.deviceMemory ?? null,
+        gpuVendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) : null,
+        gpuRenderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : null,
+        region: new Intl.Locale(navigator.language).region ?? null,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        language: navigator.language,
+    };
+}"""
+
+
+async def read_fingerprint(context: BrowserContext) -> dict:
+    page = await context.new_page()
+    try:
+        # 安全上下文可读取设备内存和系统信息。页面由 Patchright 直接响应。
+        await page.route(PROBE_URL, lambda route: route.fulfill(
+            content_type="text/html", body="<!doctype html><title>Orbit</title>"
+        ))
+        await page.goto(PROBE_URL, timeout=10_000)
+        values = await page.evaluate(PROBE_SCRIPT, isolated_context=False)
+        session = await context.new_cdp_session(page)
+        try:
+            version = await session.send("Browser.getVersion")
+            values["version"] = version["product"].split("/", 1)[1]
+        finally:
+            await session.detach()
+        return values
+    finally:
+        await page.close()
+
+
+class Browsers:
+    def __init__(self, kernel: Path, store: EnvironmentStore, exited: Callable[[int], None]):
+        self.kernel = kernel
+        self.store = store
+        self.exited = exited
+        self.driver = None
+        self.driver_lock = asyncio.Lock()
+        self.contexts: dict[int, BrowserContext] = {}
+        self.starting: set[int] = set()
+        self.stopping: set[int] = set()
+
+    async def start(self, env: Environment) -> dict:
+        if env.id in self.contexts or env.id in self.starting:
+            raise RuntimeError("该环境已启动或正在启动。")
+        self.starting.add(env.id)
+        try:
+            async with self.driver_lock:
+                if self.driver is None:
+                    self.driver = await async_playwright().start()
+            context = await self.driver.chromium.launch_persistent_context(
+                user_data_dir=self.store.profile(env.id),
+                executable_path=self.kernel,
+                headless=bool(env.headless),
+                no_viewport=True,
+                args=[
+                    "--use-angle=swiftshader",
+                    "--enable-unsafe-swiftshader",
+                    f"--fingerprint={env.seed}",
+                    f"--fingerprint-platform={env.platform}",
+                    f"--fingerprint-locale={env.locale}",
+                    f"--fingerprint-timezone={env.timezone}",
+                ],
+                timeout=25_000,
+            )
+            try:
+                values = await read_fingerprint(context)
+                if not context.browser.is_connected():
+                    raise RuntimeError("浏览器在启动时退出。")
+            except BaseException:
+                await context.close()
+                raise
+            self.contexts[env.id] = context
+            context.on("close", lambda _: self._closed(env.id))
+            return values
+        finally:
+            self.starting.remove(env.id)
+
+    def _closed(self, env_id: int) -> None:
+        self.contexts.pop(env_id)
+        if env_id not in self.stopping:
+            self.exited(env_id)
+
+    async def stop(self, env_id: int) -> None:
+        context = self.contexts.get(env_id)
+        if context is None:
+            return
+        self.stopping.add(env_id)
+        try:
+            await context.close()
+        finally:
+            self.stopping.remove(env_id)
+
+    async def close(self) -> None:
+        try:
+            for env_id in tuple(self.contexts):
+                if env_id in self.contexts:
+                    await self.stop(env_id)
+        finally:
+            if self.driver is not None:
+                await self.driver.stop()
+                self.driver = None

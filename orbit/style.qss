@@ -29,11 +29,6 @@ QLabel#status[running="true"] { color: #087c60; background: #d4f5e9; }
 QLabel#empty { color: #596574; }
 QFrame#summary, QFrame#listHeader { background: #f2f4f7; border-bottom: 1px solid #dde2e8; }
 QFrame#footer { background: #f2f4f7; border-top: 1px solid #dde2e8; }
-QWidget#rail { background: #f2f4f7; }
-QLabel#badge { background: #eef0f3; border-radius: 10px; }
-QLabel#badge[group="显示"] { background: #e3f1ff; color: #2675cf; }
-QLabel#badge[group="硬件"] { background: #fff0de; color: #c67418; }
-QLabel#badge[group="区域"] { background: #dbf7ed; color: #098e73; }
 QFrame#rule { background: #e2e5e9; }
 QPushButton {
     background: white; border: 1px solid #e2e5e9; border-radius: 8px;

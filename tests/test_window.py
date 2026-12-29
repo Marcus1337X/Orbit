@@ -46,6 +46,25 @@ def test_store_crud_preserves_configuration_and_numbering(tmp_path):
     assert store.create("第三个", True) > second_id
 
 
+def test_maximize_and_restore(qtbot, kernel, tmp_path):
+    window = MainWindow(kernel, EnvironmentStore(tmp_path))
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        button = window.title_bar.maximize
+        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(window.isMaximized)
+        assert button.toolTip() == "还原"
+        qtbot.waitUntil(lambda: window.size() == window.screen().availableGeometry().size(), timeout=2000)
+        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(lambda: not window.isMaximized())
+        assert button.toolTip() == "最大化"
+        assert window.size() == window.minimumSize() == window.maximumSize() == window.NORMAL_SIZE
+    finally:
+        window.close()
+        qtbot.waitUntil(lambda: not window.worker.isRunning())
+
+
 @pytest.mark.parametrize("headless", [False, True])
 def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_path, headless):
     store = EnvironmentStore(tmp_path)

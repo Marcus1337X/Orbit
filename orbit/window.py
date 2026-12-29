@@ -2,7 +2,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -76,11 +76,13 @@ class TitleBar(QFrame):
         bar.addWidget(brand)
         bar.addStretch()
         if main:
+            bar.addSpacing(46)
             section = QLabel("环境配置", objectName="sectionTitle")
             section.setFixedHeight(39)
             bar.addWidget(section)
             bar.addStretch()
             self.add_button(bar, "minimize", "最小化", "minus", window.showMinimized)
+            self.maximize = self.add_button(bar, "maximize", "最大化", "square", window.toggle_maximize)
         self.add_button(bar, "closeWindow", "关闭", "x", window.close)
 
     def add_button(self, bar, name, title, glyph, action):
@@ -92,6 +94,13 @@ class TitleBar(QFrame):
         button.setToolTip(title)
         button.clicked.connect(action)
         bar.addWidget(button)
+        return button
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and isinstance(self.window(), QMainWindow):
+            self.window().toggle_maximize()
+        else:
+            super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -323,6 +332,8 @@ class DetailTable(QTableWidget):
 
 
 class MainWindow(QMainWindow):
+    NORMAL_SIZE = QSize(960, 680)
+
     def __init__(self, kernel: Path, store: EnvironmentStore):
         super().__init__()
         self.store = store
@@ -331,7 +342,8 @@ class MainWindow(QMainWindow):
         self.observed: dict[int, dict] = {}
         self.closing = False
         self.setWindowTitle("Orbit")
-        self.setFixedSize(960, 680)
+        self.unrestricted_size = self.maximumSize()
+        self.setFixedSize(self.NORMAL_SIZE)
         self.worker = BrowserWorker(kernel, store, self)
         self.worker.changed.connect(self.browser_changed)
         self.worker.failed.connect(self.operation_failed)
@@ -347,7 +359,8 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.setWindowIcon(icon("orbit", "#475569"))
-        layout.addWidget(TitleBar(self))
+        self.title_bar = TitleBar(self)
+        layout.addWidget(self.title_bar)
         split = QHBoxLayout()
         split.setSpacing(0)
         layout.addLayout(split, 1)
@@ -445,6 +458,25 @@ class MainWindow(QMainWindow):
         self.statusBar().setSizeGripEnabled(False)
         self.statusBar().messageChanged.connect(lambda message: self.statusBar().setVisible(bool(message)))
         self.statusBar().hide()
+
+    def toggle_maximize(self) -> None:
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.setMaximumSize(self.unrestricted_size)
+            self.showMaximized()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and not self.isMinimized():
+            maximized = self.isMaximized()
+            if not maximized:
+                self.setFixedSize(self.NORMAL_SIZE)
+            button = self.title_bar.maximize
+            title = "还原" if maximized else "最大化"
+            button.setIcon(icon("copy" if maximized else "square"))
+            button.setAccessibleName(title)
+            button.setToolTip(title)
 
     def current(self) -> Environment | None:
         item = self.env_list.currentItem()

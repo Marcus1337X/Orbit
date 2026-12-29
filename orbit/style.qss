@@ -3,11 +3,11 @@ QMainWindow, QDialog, QMessageBox { background: #ffffff; }
 QFrame#sidebar { background: #f8fafb; border-right: 1px solid #e2e5e9; }
 QFrame#titleBar { background: white; border-bottom: 1px solid #e2e5e9; }
 QLabel#brand { color: #1f2937; font-size: 17px; font-weight: 600; }
-QPushButton#minimize, QPushButton#closeWindow {
+QPushButton#minimize, QPushButton#maximize, QPushButton#closeWindow {
     background: transparent; padding: 0; border: none; border-radius: 0;
 }
-QPushButton#minimize:hover { background: #e8ebef; }
-QPushButton#minimize:pressed { background: #cbd1d8; }
+QPushButton#minimize:hover, QPushButton#maximize:hover { background: #e8ebef; }
+QPushButton#minimize:pressed, QPushButton#maximize:pressed { background: #cbd1d8; }
 QPushButton#closeWindow:hover { background: #ffd4db; }
 QPushButton#closeWindow:pressed { background: #ffadb9; }
 QLabel#listTitle, QLabel#count, QLabel#flag { color: #596574; font-size: 14px; }

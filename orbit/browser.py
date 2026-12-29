@@ -137,7 +137,8 @@ async def read_fingerprint(context: BrowserContext, setup_search: bool, rename: 
     session = await context.browser.new_browser_cdp_session()
     try:
         target = await session.send("Target.createTarget", {
-            "url": "chrome://version/",
+            # 内部页面使用 Chromium 界面语言包，可能与网页语言不同。
+            "url": Path(__file__).with_name("probe.html").resolve().as_uri(),
             "hidden": True, "background": True,
         })
         attached = await session.send("Target.attachToTarget", {"targetId": target["targetId"]})

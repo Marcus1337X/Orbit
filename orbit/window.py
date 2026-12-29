@@ -74,6 +74,7 @@ class TitleBar(QFrame):
             self.tabs = []
             for label, glyph in (("环境", "app-window"), ("编排", "workflow")):
                 tab = QPushButton(label, objectName="sectionTab")
+                tab.setToolTip("创建、启动和管理浏览器环境。" if label == "环境" else "编辑流程、运行步骤并查看日志。")
                 tab.setCheckable(True)
                 tab.setAutoExclusive(True)
                 tab.setIcon(icon(glyph))
@@ -147,6 +148,7 @@ class EnvironmentDialog(QDialog):
         for headless, symbol in ((False, "eye"), (True, "eye-off")):
             option = QPushButton(mode_name(headless), objectName="mode")
             option.setIcon(icon(symbol, "#475569"))
+            option.setToolTip("在后台运行，不显示浏览器窗口。" if headless else "显示可操作的浏览器窗口。")
             option.setCheckable(True)
             option.setAutoExclusive(True)
             option.setAutoDefault(False)
@@ -156,6 +158,7 @@ class EnvironmentDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         save = buttons.button(QDialogButtonBox.StandardButton.Ok)
         save.setText("保存" if env else "创建")
+        save.setToolTip("保存名称和运行方式。" if env else "创建环境并在后台采集浏览器参数。")
         save.setDefault(True)
         save.setProperty("primary", True)
         save.setEnabled(bool(self.name.text().strip()))
@@ -733,7 +736,7 @@ class MainWindow(QMainWindow):
         full = len(self.environments) >= MAX_ENVIRONMENTS
         self.new_button.setEnabled(available and not full)
         hint = "" if available else "请先停止当前环境"
-        self.new_button.setToolTip(f"最多添加 {MAX_ENVIRONMENTS} 个环境" if full else hint)
+        self.new_button.setToolTip(f"最多添加 {MAX_ENVIRONMENTS} 个环境" if full else hint or "创建独立环境并自动采集浏览器参数。")
         env = self.current()
         if env is None:
             self.detail.setCurrentIndex(0)
@@ -745,7 +748,8 @@ class MainWindow(QMainWindow):
         self.detail.setCurrentIndex(1)
         idle = state in ("stopped", "exited")
         self.start_button.setEnabled(idle and available)
-        self.start_button.setToolTip(hint if idle else "")
+        self.start_button.setToolTip(hint or "启动这个环境并恢复上次的标签页。")
+        self.stop_button.setToolTip("停止当前环境并保存浏览器数据。")
         self.stop_button.setEnabled(state == "running")
         show_stop = state in ("running", "stopping")
         self.start_button.setVisible(not show_stop)

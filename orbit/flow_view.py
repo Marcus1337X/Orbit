@@ -254,6 +254,12 @@ class FlowView(QWidget):
         self.remove_step = button("删除步骤", "trash-2", self.delete_step, compact=True)
         heading.addWidget(self.copy_step)
         heading.addWidget(self.remove_step)
+        self.running_step = QLabel(objectName="fieldLabel")
+        self.running_step.setTextFormat(Qt.TextFormat.PlainText)
+        self.running_step.setWordWrap(True)
+        self.running_step.setMargin(16)
+        self.running_step.hide()
+        details.addWidget(self.running_step)
         self.params = QScrollArea()
         self.params.setWidgetResizable(True)
         self.params.setFrameShape(QFrame.Shape.NoFrame)
@@ -395,6 +401,7 @@ class FlowView(QWidget):
             edit.selectAll()
         box.addWidget(edit)
         save = QPushButton("保存")
+        save.setToolTip("保存当前修改并关闭窗口。")
         save.setDefault(True)
         save.setProperty("primary", True)
         save.clicked.connect(dialog.accept)
@@ -1113,7 +1120,7 @@ class FlowView(QWidget):
         self.phase = ""
         self.tree.setEnabled(True)
         self.stop_button.setToolTip(HELP["停止"])
-        self.summary.setText(status[:45])
+        self.summary.setText(status[:32])
         self.summary.setToolTip(status)
         self.refresh_controls()
         self.main.refresh_detail()
@@ -1130,7 +1137,9 @@ class FlowView(QWidget):
         env = self.preview_target()
         idle = env and self.main.state(env) in ("stopped", "exited")
         can_start = bool(self.steps and not busy and available)
-        self.params.setVisible(not busy or self.phase == "已暂停" or self.pick_field is not None)
+        show_step = busy and self.phase != "已暂停" and self.pick_field is None
+        self.running_step.setVisible(show_step)
+        self.params.setVisible(not show_step)
         self.history_buttons()
         self.paste.setEnabled(not busy and bool(self.flow and self.copied))
         self.load_file.setEnabled(not busy)
@@ -1140,7 +1149,7 @@ class FlowView(QWidget):
         self.scripts.setEnabled(not busy)
         if self.preview:
             self.preview.setText("关闭环境" if env and self.main.state(env) == "running" else "打开环境")
-            self.preview.setToolTip(HELP[self.preview.text()])
+            self.preview.setToolTip(HELP[self.preview.text()] if env else "请先在环境页添加用于拾取的环境。")
             self.preview.setEnabled(bool(env and ((idle and available) or self.main.state(env) == "running")))
         for widget in (self.interval, self.add, self.variables, self.inspector):
             widget.setEnabled(bool(self.flow) and not busy)
@@ -1175,6 +1184,7 @@ class FlowView(QWidget):
                     self.fold_open()
                     return
         self.phase = "启动中"
+        self.running_step.clear()
         self.fold_open()
         self.main.refresh_detail()
         with QSignalBlocker(self.tree):
@@ -1218,6 +1228,11 @@ class FlowView(QWidget):
             values = "\n".join(f"{key} = {str(value)[:1000]}" for key, value in event.variables.items())
             if values != self.live.toPlainText():
                 self.live.setPlainText(values)
+        if event.state == "变量更新":
+            return
+        if event.state == "执行中":
+            step = self.steps[event.step_id]
+            self.running_step.setText(step.name + ("\n\n" + step.note if step.note else ""))
         if event.state == "失败" and event.step_id:
             self.last_error = event.step_id
             self.error_button.show()

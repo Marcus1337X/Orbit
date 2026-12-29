@@ -93,6 +93,26 @@ def test_google_start_and_tab_restore(kernel, tmp_path):
         asyncio.run(run(origin))
 
 
+def test_web_locale_without_matching_ui_pack(kernel, tmp_path, monkeypatch):
+    monkeypatch.setattr("orbit.browser.exit_region", lambda proxy: ("en-CA", "America/Toronto"))
+
+    async def run(origin):
+        store = EnvironmentStore(tmp_path)
+        key = store.create("加拿大", True)
+        browsers = Browsers(kernel, store, lambda _: None)
+        try:
+            values = await browsers.start(store.list()[0], workflow=True)
+            page = browsers.contexts[key].pages[0]
+            await page.goto(origin)
+            actual = await page.evaluate("navigator.language", isolated_context=False)
+            assert actual == values["language"] == "en-CA"
+            assert values["region"] == values["exitCountry"] == "CA"
+        finally:
+            await browsers.close()
+
+    with local_origin() as origin:
+        asyncio.run(run())
+
 def test_default_region_follows_exit_on_restart(kernel, tmp_path):
     async def run():
         store = EnvironmentStore(tmp_path)

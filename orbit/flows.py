@@ -168,6 +168,8 @@ class Step:
         node = NODES[kind]
         step = cls(kind, node.title, {k: p.default for k, p in node.inputs.items()
                                      if k not in DEFAULTS.get(kind, {})})
+        if kind in ("environment", "browser"):
+            step.name = step.inputs["action"]
         if kind == "environment":
             step.timeout = 120
         return step
@@ -481,3 +483,4 @@ class FlowRun:
             for key in keys:
                 self.variables.pop(key, None)
             self.variables.update(saved)
+            self.emit(RunEvent("变量更新", variables=self.variables.copy()))

@@ -10,14 +10,11 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Environment:
     id: int
+    number: str
     name: str
     headless: bool
     seed: int
     platform: str
-
-    @property
-    def number(self) -> str:
-        return f"{self.id:06d}"
 
 
 class EnvironmentStore:
@@ -26,9 +23,11 @@ class EnvironmentStore:
         self.database = data_dir / "environments.sqlite3"
         self.profiles = data_dir / "profiles"
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS environments (
                     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id BETWEEN 1 AND 999999),
+                    number TEXT NOT NULL,
                     name TEXT NOT NULL,
                     headless INTEGER NOT NULL,
                     seed INTEGER NOT NULL,
@@ -37,6 +36,10 @@ class EnvironmentStore:
                     timezone TEXT NOT NULL
                 )
             """)
+            if not any(row["name"] == "number" for row in db.execute("PRAGMA table_info(environments)")):
+                db.execute("ALTER TABLE environments ADD COLUMN number TEXT")
+                db.execute("UPDATE environments SET number = printf('%06d', id)")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS env_number ON environments(number)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS fingerprints (
                     env_id INTEGER PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
@@ -61,15 +64,25 @@ class EnvironmentStore:
 
     def list(self) -> list[Environment]:
         with self.connect() as db:
-            return [Environment(**row) for row in db.execute("SELECT id, name, headless, seed, platform FROM environments ORDER BY id")]
+            rows = db.execute("SELECT id, number, name, headless, seed, platform FROM environments ORDER BY id")
+            return [Environment(**row) for row in rows]
 
     def create(self, name: str, headless: bool) -> int:
         seed = secrets.randbelow(2**32 - 1) + 1
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # 从随机位置开始，冲突时顺序查找空闲编号。
+            start = secrets.randbelow(900_000)
+            for offset in range(900_000):
+                number = str(100_000 + (start + offset) % 900_000)
+                if not db.execute("SELECT 1 FROM environments WHERE number = ?", (number,)).fetchone():
+                    break
+            else:
+                raise RuntimeError("六位环境编号已用完。")
             result = db.execute(
-                "INSERT INTO environments (name, headless, seed, platform, locale, timezone) "
-                "VALUES (?, ?, ?, 'windows', 'auto', 'auto')",
-                (name, headless, seed),
+                "INSERT INTO environments (number, name, headless, seed, platform, locale, timezone) "
+                "VALUES (?, ?, ?, ?, 'windows', 'auto', 'auto')",
+                (number, name, headless, seed),
             )
             return result.lastrowid
 

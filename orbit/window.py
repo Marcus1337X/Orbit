@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QDialogButtonBox,
     QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QStackedWidget, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
 from .environments import Environment, EnvironmentStore
@@ -45,11 +45,11 @@ STATUSES = {
 }
 
 OBSERVED_FIELDS = (
-    ("系统", (("操作系统", "os"), ("User-Agent", "userAgent"), ("系统平台", "platform"))),
-    ("显示", (("屏幕分辨率", "screen"), ("屏幕可用区域", "available"), ("像素倍率", "pixelRatio"))),
+    ("系统", (("操作系统", "os"), ("用户代理", "userAgent"), ("系统平台", "platform"))),
+    ("显示", (("屏幕像素", "screen"), ("可用区域", "available"), ("像素倍率", "pixelRatio"))),
     ("硬件", (
-        ("CPU 核心数", "cores"), ("设备内存", "memory"),
-        ("GPU 厂商", "gpuVendor"), ("GPU 渲染器", "gpuRenderer"),
+        ("核心数量", "cores"), ("设备内存", "memory"),
+        ("显卡厂商", "gpuVendor"), ("图形渲染", "gpuRenderer"),
     )),
     ("区域", (("语言地区", "region"), ("系统时区", "timezone"), ("系统语言", "language"))),
 )
@@ -185,6 +185,45 @@ class GenerationView(QWidget):
             painter.drawArc(-21, -21, 42, 42, -self.angle * 16, 110 * 16)
 
 
+class CopyButton(QPushButton):
+    def __init__(self, key: str):
+        super().__init__(objectName="fact")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName(key)
+        self.setFixedHeight(58)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(20, 0, 0, 0)
+        layout.setSpacing(23)
+        self.caption = QLabel(key, objectName="caption")
+        self.value = QLabel(objectName="value")
+        for label in (self.caption, self.value):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout.addWidget(self.caption)
+        layout.addWidget(self.value, 1)
+        self.clicked.connect(self.copy)
+
+    def set_value(self, value: str | None) -> None:
+        self.value.setText(value or "待启动")
+        self.setEnabled(value is not None)
+
+    def enterEvent(self, event):
+        if self.isEnabled():
+            self.setStyleSheet("""
+                QPushButton { background: #dce7f4; }
+                QPushButton:pressed { background: #cbdcee; }
+                QLabel { color: #0061c5; }
+            """)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.setStyleSheet("")
+        super().leaveEvent(event)
+
+    def copy(self) -> None:
+        QApplication.clipboard().setText(self.value.text())
+        QToolTip.showText(self.mapToGlobal(self.rect().center()), "已复制", self, self.rect(), 1100)
+
+
 class DetailTable(QTableWidget):
     def __init__(self, name: str, parent):
         super().__init__(0, 3, parent)
@@ -193,7 +232,7 @@ class DetailTable(QTableWidget):
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.setColumnWidth(0, 60)
-        self.setColumnWidth(1, 114)
+        self.setColumnWidth(1, 100)
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(35)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -226,15 +265,16 @@ class DetailTable(QTableWidget):
                 caption.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 caption.setForeground(QColor("#526071"))
                 font = self.font()
-                font.setPixelSize(14)
+                font.setPixelSize(15)
                 font.setBold(True)
                 caption.setFont(font)
                 self.setItem(row, 1, caption)
                 item = QTableWidgetItem("浏览器未提供" if value is None else str(value))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 if label == "设备内存" and value is not None:
                     item.setText(f"{value} GiB")
                 if label in ("出口地区", "语言地区") and value in COUNTRIES:
-                    item.setText(f"{COUNTRIES[value][0]}  ·  {value}")
+                    item.setText(f"{COUNTRIES[value]}  ·  {value}")
                 item.setData(Qt.ItemDataRole.UserRole, value)
                 self.setItem(row, 2, item)
             holder = QWidget(objectName="rail")
@@ -315,7 +355,6 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         self.setWindowIcon(icon("orbit", "#475569"))
         layout.addWidget(TitleBar(self))
-        self.flags = QPixmap(str(ART / "flags.png"))
         split = QHBoxLayout()
         split.setSpacing(0)
         layout.addLayout(split, 1)
@@ -327,12 +366,15 @@ class MainWindow(QMainWindow):
         header = QFrame(objectName="listHeader")
         header.setFixedHeight(60)
         bar = QHBoxLayout(header)
-        bar.setContentsMargins(18, 0, 16, 0)
+        bar.setContentsMargins(16, 0, 16, 0)
+        bar.setSpacing(10)
         list_icon = QLabel()
         list_icon.setPixmap(icon("layers").pixmap(16))
         bar.addWidget(list_icon)
         bar.addWidget(QLabel("环境列表", objectName="listTitle"))
         self.count_label = QLabel(objectName="count")
+        self.count_label.setMinimumWidth(24)
+        self.count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         bar.addStretch()
         bar.addWidget(self.count_label, alignment=Qt.AlignmentFlag.AlignVCenter)
         left.addWidget(header)
@@ -344,10 +386,10 @@ class MainWindow(QMainWindow):
         left.addWidget(self.env_list)
         new_button = QPushButton("添加环境", objectName="newEnvironment")
         new_button.setIcon(icon("plus", "#ffffff"))
-        new_button.setFixedHeight(44)
+        new_button.setFixedHeight(36)
         new_button.clicked.connect(self.create_environment)
         add_area = QHBoxLayout()
-        add_area.setContentsMargins(14, 12, 14, 18)
+        add_area.setContentsMargins(16, 10, 16, 10)
         add_area.addWidget(new_button)
         left.addLayout(add_area)
         split.addWidget(sidebar)
@@ -373,16 +415,7 @@ class MainWindow(QMainWindow):
         facts.addWidget(emblem)
         self.facts = {}
         for key in ("环境编号", "指纹种子", "内核版本"):
-            button = QPushButton(objectName="fact")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            fact_layout = QHBoxLayout(button)
-            fact_layout.setContentsMargins(10, 0, 10, 0)
-            fact_layout.setSpacing(10)
-            fact_layout.addWidget(QLabel(key, objectName="caption"))
-            fact_layout.addWidget(QLabel(objectName="value"), 1)
-            button.setFixedHeight(46)
-            button.setAccessibleName(key)
-            button.clicked.connect(lambda checked, btn=button: self.copy_fact(btn))
+            button = CopyButton(key)
             self.facts[key] = button
             facts.addWidget(button, 1)
         details.addWidget(summary)
@@ -420,10 +453,6 @@ class MainWindow(QMainWindow):
         self.statusBar().messageChanged.connect(lambda message: self.statusBar().setVisible(bool(message)))
         self.statusBar().hide()
 
-    def copy_fact(self, button) -> None:
-        QApplication.clipboard().setText(button.property("value"))
-        self.statusBar().showMessage("已复制", 1800)
-
     def current(self) -> Environment | None:
         item = self.env_list.currentItem()
         return self.environments.get(item.data(Qt.ItemDataRole.UserRole)) if item else None
@@ -443,26 +472,29 @@ class MainWindow(QMainWindow):
         if row is None:
             row = QWidget()
             line = QHBoxLayout(row)
-            line.setContentsMargins(12, 0, 14, 0)
+            line.setContentsMargins(16, 0, 16, 0)
             line.setSpacing(10)
-            line.addWidget(QLabel("●", objectName="dot"))
+            dot = QLabel(objectName="dot")
+            dot.setFixedWidth(16)
+            dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            line.addWidget(dot)
             name = QLabel(objectName="rowName")
             name.setTextFormat(Qt.TextFormat.PlainText)
             name.setText(name.fontMetrics().elidedText(env.name, Qt.TextElideMode.ElideRight, 104))
             line.addWidget(name, 1)
-            line.addWidget(QLabel(objectName="flag"))
+            flag = QLabel(objectName="flag")
+            flag.setFixedWidth(24)
+            flag.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            line.addWidget(flag)
             row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.env_list.setItemWidget(item, row)
-        row.findChild(QLabel, "dot").setStyleSheet(f"color: {color}; font-size: 12px;")
-        code = self.observed.get(env.id, {}).get("exitCountry", "auto")
+        row.findChild(QLabel, "dot").setPixmap(icon("circle", color).pixmap(10))
+        code = self.observed.get(env.id, {}).get("exitCountry")
         flag = row.findChild(QLabel, "flag")
         if code in COUNTRIES:
-            _, x, width, height = COUNTRIES[code]
-            image = self.flags.copy(x, 0, width, height)
-            image.setDevicePixelRatio(2)
-            flag.setPixmap(image)
+            flag.setPixmap(QIcon(str(ART / "flags" / f"{code.lower()}.svg")).pixmap(20, 15))
         else:
-            flag.setText("自动" if code == "auto" else code)
+            flag.setPixmap(icon("globe").pixmap(16))
 
     def reload(self, select: int | None = None) -> None:
         current = self.current()
@@ -510,10 +542,7 @@ class MainWindow(QMainWindow):
         observed = self.observed.get(env.id)
         version = observed["version"] if observed else None
         for key, value in zip(self.facts, (env.number, str(env.seed), version)):
-            button = self.facts[key]
-            button.findChild(QLabel, "value").setText(value or "待启动")
-            button.setProperty("value", value)
-            button.setEnabled(value is not None)
+            self.facts[key].set_value(value)
         if observed:
             groups = []
             for group, fields in OBSERVED_FIELDS:
@@ -525,7 +554,7 @@ class MainWindow(QMainWindow):
                 groups.append((group, rows))
             self.actual.fill(groups)
         else:
-            self.actual.fill((("区域", (("地区", "跟随出口 IP"), ("指纹", "待采集"))),))
+            self.actual.fill((("区域", (("地区设置", "跟随出口 IP"), ("指纹状态", "待采集"))),))
 
     def generate(self, env_id: int) -> None:
         self.browser_changed(env_id, "generating", None)
@@ -621,7 +650,8 @@ class MainWindow(QMainWindow):
         message = "指纹生成失败。" if action == "generate" else f"{verbs[action]}环境失败。"
         box = QMessageBox(QMessageBox.Icon.Warning, "Orbit", message,
                           QMessageBox.StandardButton.Ok, self)
-        box.setInformativeText(f"环境编号 {env_id:06d}" if env_id else "可展开查看错误详情。")
+        if env_id in self.environments:
+            box.setInformativeText(f"环境编号 {self.environments[env_id].number}")
         if "无法识别出口 IP" in error:
             box.setInformativeText(error)
         box.setDetailedText(error)

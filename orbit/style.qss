@@ -11,7 +11,7 @@ QPushButton#minimize:pressed { background: #cbd1d8; }
 QPushButton#closeWindow:hover { background: #ffd4db; }
 QPushButton#closeWindow:pressed { background: #ffadb9; }
 QLabel#listTitle, QLabel#count, QLabel#flag { color: #596574; font-size: 14px; }
-QLabel#count { background: #e8ebef; border-radius: 9px; padding: 1px 7px; }
+QLabel#count { background: #e8ebef; border-radius: 9px; padding: 1px 4px; }
 QLabel#rowName { color: #1f2937; font-size: 15px; }
 QDialog { background: white; border: 1px solid #e2e5e9; }
 QLabel#fieldLabel { color: #374151; font-weight: 600; font-size: 14px; }
@@ -23,7 +23,7 @@ QLabel#sectionTitle { font-weight: 600; border-bottom: 2px solid #475569; paddin
 QLabel#heading { font-size: 16px; font-weight: 700; }
 QLabel#muted, QStatusBar, QLabel#caption { color: #596574; font-size: 13px; }
 QLabel#caption { font-size: 15px; font-weight: 600; }
-QLabel#value { font: 16px "Segoe UI"; }
+QLabel#value { font-size: 15px; }
 QLabel#status { color: #596574; background: #e8ebef; border-radius: 12px; padding: 4px 10px; font-size: 13px; }
 QLabel#status[running="true"] { color: #087c60; background: #d4f5e9; }
 QLabel#empty { color: #596574; }
@@ -49,7 +49,7 @@ QPushButton#stop:hover { background: #ffdee6; }
 QPushButton#fact {
     border: none; background: transparent; color: #596574; padding: 4px 5px;
 }
-QPushButton#fact:hover:enabled { background: #eef0f3; }
+QToolTip { background: #334155; color: white; border: none; padding: 4px 8px; }
 QListWidget { background: transparent; border: none; padding: 6px 0; outline: none; }
 QListWidget::item { border-radius: 0; }
 QListWidget::item:hover:!selected { background: #eef0f3; }

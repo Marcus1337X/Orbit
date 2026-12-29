@@ -13,7 +13,7 @@ Orbit 是一款 Windows x64 桌面工具，用于管理独立的 Chromix 浏览�
 
 出口地区来自 IP 查询，语言地区来自浏览器的语言标签。两者一致时只显示出口地区。WebGL 由 SwiftShader 使用 CPU 渲染，GPU 厂商和渲染器显示 Chromix 网页实际读到的值。
 
-界面图标来自 [Lucide](https://lucide.dev/)，许可文件随附于 `orbit/art/lucide`。地区图集和索引来自 [BrowserLite](https://github.com/Marcus1337X/BrowserLite/tree/main/cli/ui/art)，许可文件随附于 `orbit/art`。
+界面图标来自 [Lucide](https://lucide.dev/)，许可文件随附于 `orbit/art/lucide`。国旗来自 [flag-icons](https://github.com/lipis/flag-icons)，许可文件随附于 `orbit/art/flags`。地区名称来自 [BrowserLite](https://github.com/Marcus1337X/BrowserLite/tree/main/cli/ui/art)，许可文件随附于 `orbit/art`。
 
 环境数据保存在 `%LOCALAPPDATA%\Orbit\data`。删除环境会同时删除其浏览器数据。关闭 Orbit 会停止它启动的浏览器。
 

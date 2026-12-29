@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -8,13 +10,28 @@ from orbit.window import MainWindow, OBSERVED_FIELDS, suggested_name
 from conftest import browser_pids
 
 
+def test_existing_environment_keeps_number_and_profile(tmp_path):
+    db = sqlite3.connect(tmp_path / "environments.sqlite3")
+    with db:
+        db.execute("CREATE TABLE environments (id INTEGER PRIMARY KEY, name, headless, seed, platform, locale, timezone)")
+        db.execute("INSERT INTO environments VALUES (12, '旧环境', 0, 42, 'windows', 'auto', 'auto')")
+    db.close()
+    store = EnvironmentStore(tmp_path)
+    store.create("新环境", True)
+    old, new = EnvironmentStore(tmp_path).list()
+    assert old.number == "000012" and old.seed == 42
+    assert store.profile(old.id).name == "000012"
+    assert new.number != old.number
+
+
 def test_store_crud_preserves_configuration_and_numbering(tmp_path):
     store = EnvironmentStore(tmp_path)
     first_id = store.create("第一个", False)
     second_id = store.create("第二个", True)
     first, second = store.list()
     assert suggested_name([first, second]) == "环境 03"
-    assert [first.number, second.number] == ["000001", "000002"]
+    assert first.number != second.number
+    assert all(len(env.number) == 6 and 100000 <= int(env.number) <= 999999 for env in (first, second))
     assert 0 < first.seed < 2**32
 
     store.update(first_id, "已编辑", True)
@@ -91,9 +108,10 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
             if window.actual.item(row, 2) is not None:
                 measured[window.actual.item(row, 1).text()] = window.actual.copy_value(row)
         assert measured == expected
-        assert measured["GPU 厂商"] and measured["GPU 渲染器"]
-        qtbot.mouseClick(window.facts["内核版本"], Qt.MouseButton.LeftButton)
-        assert QApplication.clipboard().text() == values["version"]
+        assert measured["显卡厂商"] and measured["图形渲染"]
+        for key, value in (("环境编号", env.number), ("指纹种子", str(env.seed)), ("内核版本", values["version"])):
+            qtbot.mouseClick(window.facts[key], Qt.MouseButton.LeftButton)
+            assert QApplication.clipboard().text() == value
         language_row = next(
             row for row in range(window.actual.rowCount())
             if window.actual.item(row, 1) and window.actual.item(row, 1).text() == "系统语言"

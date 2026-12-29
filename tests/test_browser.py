@@ -6,7 +6,7 @@ from time import monotonic
 
 import pytest
 
-from orbit.browser import Browsers, exit_region, needs_search_setup
+from orbit.browser import Browsers, exit_region, needs_search_setup, read_fingerprint
 from orbit.environments import EnvironmentStore
 
 from conftest import browser_pids, local_origin
@@ -25,6 +25,10 @@ def test_google_start_and_tab_restore(kernel, tmp_path):
             context = browsers.contexts[env.id]
             page, = context.pages
             await page.wait_for_url("https://www.google.com/**", wait_until="commit", timeout=10000)
+            opened = []
+            context.once("page", lambda tab: opened.append(tab))
+            await read_fingerprint(context, setup_search=False)
+            assert not opened
             await page.goto(origin + "/first")
             other = await context.new_page()
             await other.goto(origin + "/second")

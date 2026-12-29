@@ -29,7 +29,6 @@ def exit_region() -> tuple[str, str]:
         raise RuntimeError("无法识别出口 IP 地区，请检查网络后重试。") from error
 
 
-PROBE_URL = "http://127.0.0.1/orbit-fingerprint"
 PROBE_SCRIPT = """() => {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
@@ -40,7 +39,6 @@ PROBE_SCRIPT = """() => {
         platform: navigator.platform,
         screen: `${screen.width} × ${screen.height}`,
         available: `${screen.availWidth} × ${screen.availHeight}`,
-        pixelRatio: devicePixelRatio,
         cores: navigator.hardwareConcurrency,
         memory: navigator.deviceMemory ?? null,
         gpuVendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) : null,
@@ -87,27 +85,51 @@ SETUP_SEARCH = """async () => {
 
 
 async def read_fingerprint(context: BrowserContext, setup_search: bool) -> dict:
-    page = await context.new_page()
-    try:
-        if setup_search:
+    if setup_search:
+        page = await context.new_page()
+        try:
             async with asyncio.timeout(25):
                 await page.goto("chrome://settings/searchEngines", wait_until="commit")
                 await page.evaluate(SETUP_SEARCH, isolated_context=False)
-        # 安全上下文可读取设备内存和系统信息。页面由 Patchright 直接响应。
-        await page.route(PROBE_URL, lambda route: route.fulfill(
-            content_type="text/html", body="<!doctype html><title>Orbit</title>"
-        ))
-        await page.goto(PROBE_URL, timeout=10_000)
-        values = await page.evaluate(PROBE_SCRIPT, isolated_context=False)
-        session = await context.new_cdp_session(page)
-        try:
-            version = await session.send("Browser.getVersion")
-            values["version"] = version["product"].split("/", 1)[1]
         finally:
-            await session.detach()
+            await page.close()
+
+    # 隐藏页面不占用标签栏，断开调试会话时由内核销毁。
+    session = await context.browser.new_browser_cdp_session()
+    try:
+        target = await session.send("Target.createTarget", {
+            "url": "chrome://version/",
+            "hidden": True, "background": True,
+        })
+        attached = await session.send("Target.attachToTarget", {"targetId": target["targetId"]})
+        response = asyncio.get_running_loop().create_future()
+
+        def receive(event):
+            if event["sessionId"] == attached["sessionId"] and not response.done():
+                message = json.loads(event["message"])
+                if message.get("id") == 1:
+                    response.set_result(message)
+
+        session.on("Target.receivedMessageFromTarget", receive)
+        await session.send("Target.sendMessageToTarget", {
+            "sessionId": attached["sessionId"],
+            "message": json.dumps({
+                "id": 1, "method": "Runtime.evaluate",
+                "params": {"expression": f"({PROBE_SCRIPT})()", "returnByValue": True},
+            }),
+        })
+        message = await asyncio.wait_for(response, timeout=25)
+        if "error" in message:
+            raise RuntimeError(message["error"]["message"])
+        result = message["result"]
+        if "exceptionDetails" in result:
+            raise RuntimeError(result["result"]["description"])
+        values = result["result"]["value"]
+        version = await session.send("Browser.getVersion")
+        values["version"] = version["product"].split("/", 1)[1]
         return values
     finally:
-        await page.close()
+        await session.detach()
 
 
 class Browsers:
@@ -151,11 +173,14 @@ class Browsers:
                 timeout=25_000,
             )
             try:
+                # 隐藏目标没有窗口缩放比例，从实际标签页读取。
+                pixel_ratio = await context.pages[0].evaluate("window.devicePixelRatio", isolated_context=True)
                 if not generate and len(context.pages) == 1:
                     page = context.pages[0]
                     if page.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page-third-party/"):
                         await page.evaluate("location.replace('https://www.google.com/')")
                 values = await read_fingerprint(context, setup_search)
+                values["pixelRatio"] = pixel_ratio
                 values["exitCountry"] = locale.split("-")[1]
                 if not context.browser.is_connected():
                     raise RuntimeError("浏览器在启动时退出。")

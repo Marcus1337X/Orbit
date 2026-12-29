@@ -1,19 +1,10 @@
+import json
 import secrets
 import shutil
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-
-
-# 每个选项保存为具体语言和时区，已建环境不受选项调整影响。
-REGIONS = (
-    ("自动跟随出口 IP", "auto", "auto"),
-    ("中国大陆", "zh-CN", "Asia/Shanghai"),
-    ("美国（纽约）", "en-US", "America/New_York"),
-    ("英国", "en-GB", "Europe/London"),
-    ("日本", "ja-JP", "Asia/Tokyo"),
-)
 
 
 @dataclass(frozen=True)
@@ -23,8 +14,6 @@ class Environment:
     headless: bool
     seed: int
     platform: str
-    locale: str
-    timezone: str
 
     @property
     def number(self) -> str:
@@ -48,32 +37,47 @@ class EnvironmentStore:
                     timezone TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS fingerprints (
+                    env_id INTEGER PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
+                    snapshot TEXT NOT NULL
+                )
+            """)
 
     @contextmanager
     def connect(self):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
             yield db
+
+    def fingerprints(self) -> dict[int, dict]:
+        with self.connect() as db:
+            return {key: json.loads(data) for key, data in db.execute("SELECT env_id, snapshot FROM fingerprints")}
+
+    def save_fingerprint(self, env_id: int, values: dict) -> None:
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO fingerprints VALUES (?, ?)", (env_id, json.dumps(values)))
 
     def list(self) -> list[Environment]:
         with self.connect() as db:
-            return [Environment(**row) for row in db.execute("SELECT * FROM environments ORDER BY id")]
+            return [Environment(**row) for row in db.execute("SELECT id, name, headless, seed, platform FROM environments ORDER BY id")]
 
-    def create(self, name: str, headless: bool, locale: str = "auto", timezone: str = "auto") -> int:
+    def create(self, name: str, headless: bool) -> int:
         seed = secrets.randbelow(2**32 - 1) + 1
         with self.connect() as db:
             result = db.execute(
                 "INSERT INTO environments (name, headless, seed, platform, locale, timezone) "
-                "VALUES (?, ?, ?, 'windows', ?, ?)",
-                (name, headless, seed, locale, timezone),
+                "VALUES (?, ?, ?, 'windows', 'auto', 'auto')",
+                (name, headless, seed),
             )
             return result.lastrowid
 
-    def update(self, env_id: int, name: str, headless: bool, locale: str, timezone: str) -> None:
+    def update(self, env_id: int, name: str, headless: bool) -> None:
         with self.connect() as db:
             db.execute(
-                "UPDATE environments SET name = ?, headless = ?, locale = ?, timezone = ? WHERE id = ?",
-                (name, headless, locale, timezone, env_id),
+                "UPDATE environments SET name = ?, headless = ? WHERE id = ?",
+                (name, headless, env_id),
             )
 
     def profile(self, env_id: int) -> Path:

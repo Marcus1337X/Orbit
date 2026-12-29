@@ -25,7 +25,6 @@ def test_default_region_follows_exit_on_restart(kernel, tmp_path):
                 assert (result["language"], result["timezone"]) == (locale, zone)
                 assert result["region"] == result["exitCountry"] == locale.split("-")[1]
                 await browsers.stop(env.id)
-            assert store.list()[0].locale == "auto"
         finally:
             await browsers.close()
 
@@ -54,7 +53,7 @@ async def browser_cdp(context, method: str) -> dict:
 def test_native_fingerprint_on_cpu(kernel, tmp_path, headless):
     async def run(origin):
         store = EnvironmentStore(tmp_path)
-        store.create("实测环境", headless, "ja-JP", "Asia/Tokyo")
+        store.create("实测环境", headless)
         env = store.list()[0]
         baseline = browser_pids(kernel)
         exits = []
@@ -86,8 +85,8 @@ def test_native_fingerprint_on_cpu(kernel, tmp_path, headless):
                 "memory", "gpuVendor", "gpuRenderer", "region", "timezone", "language",
             )]
             assert values["version"] == "159.0.8154.58"
-            assert [values["os"], values["platform"], values["region"]] == ["Windows", "Win32", "JP"]
-            assert [values["language"], values["timezone"]] == ["ja-JP", "Asia/Tokyo"]
+            assert [values["os"], values["platform"], values["region"]] == ["Windows", "Win32", values["exitCountry"]]
+            assert values["language"] and values["timezone"]
             assert values["gpuVendor"] and values["gpuRenderer"]
             gpu = (await browser_cdp(context, "SystemInfo.getInfo"))["gpu"]
             assert "SwiftShader" in gpu["auxAttributes"]["glRenderer"]
@@ -110,8 +109,8 @@ def test_native_fingerprint_on_cpu(kernel, tmp_path, headless):
 def test_profiles_are_isolated_and_survive_restart(kernel, tmp_path):
     async def run(origin):
         store = EnvironmentStore(tmp_path)
-        store.create("甲", True, "zh-CN", "Asia/Shanghai")
-        store.create("乙", True, "en-US", "America/New_York")
+        store.create("甲", True)
+        store.create("乙", True)
         first, second = store.list()
         baseline = browser_pids(kernel)
         browsers = Browsers(kernel, store, lambda _: None)
@@ -151,7 +150,7 @@ def test_profiles_are_isolated_and_survive_restart(kernel, tmp_path):
 def test_abnormal_exit_releases_browser_and_allows_restart(kernel, tmp_path):
     async def run():
         store = EnvironmentStore(tmp_path)
-        store.create("异常退出", True, "zh-CN", "Asia/Shanghai")
+        store.create("异常退出", True)
         env = store.list()[0]
         baseline = browser_pids(kernel)
         exited = asyncio.Event()
@@ -164,7 +163,7 @@ def test_abnormal_exit_releases_browser_and_allows_restart(kernel, tmp_path):
             await asyncio.wait_for(exited.wait(), timeout=15)
             assert env.id not in browsers.contexts
             await wait_for_cleanup(kernel, baseline)
-            assert (await browsers.start(env))["language"] == "zh-CN"
+            assert (await browsers.start(env))["language"]
         finally:
             await browsers.close()
         await wait_for_cleanup(kernel, baseline)
@@ -175,14 +174,14 @@ def test_abnormal_exit_releases_browser_and_allows_restart(kernel, tmp_path):
 def test_twenty_start_stop_cycles_leave_no_processes(kernel, tmp_path):
     async def run():
         store = EnvironmentStore(tmp_path)
-        store.create("循环启停", False, "zh-CN", "Asia/Shanghai")
+        store.create("循环启停", False)
         env_id = store.list()[0].id
         baseline = browser_pids(kernel)
         unexpected_exits = []
         browsers = Browsers(kernel, store, unexpected_exits.append)
         try:
             for cycle in range(20):
-                store.update(env_id, "循环启停", bool(cycle % 2), "zh-CN", "Asia/Shanghai")
+                store.update(env_id, "循环启停", bool(cycle % 2))
                 env = store.list()[0]
                 fingerprint = await browsers.start(env)
                 assert fingerprint["version"] == "159.0.8154.58"

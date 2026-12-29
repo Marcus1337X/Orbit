@@ -26,7 +26,7 @@ def exit_region() -> tuple[str, str]:
         language = Language.get(f"und-{country}").maximize().language
         return f"{language}-{country}", zone
     except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
-        raise RuntimeError("无法识别出口 IP 地区，请检查网络后重试，或编辑环境手动选择地区。") from error
+        raise RuntimeError("无法识别出口 IP 地区，请检查网络后重试。") from error
 
 
 PROBE_URL = "http://127.0.0.1/orbit-fingerprint"
@@ -88,9 +88,7 @@ class Browsers:
             raise RuntimeError("该环境已启动或正在启动。")
         self.starting.add(env.id)
         try:
-            locale, timezone = env.locale, env.timezone
-            if locale == "auto":
-                locale, timezone = await asyncio.to_thread(exit_region)
+            locale, timezone = await asyncio.to_thread(exit_region)
             async with self.driver_lock:
                 if self.driver is None:
                     self.driver = await async_playwright().start()
@@ -111,8 +109,7 @@ class Browsers:
             )
             try:
                 values = await read_fingerprint(context)
-                if env.locale == "auto":
-                    values["exitCountry"] = locale.split("-")[1]
+                values["exitCountry"] = locale.split("-")[1]
                 if not context.browser.is_connected():
                     raise RuntimeError("浏览器在启动时退出。")
             except BaseException:

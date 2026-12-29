@@ -1,3 +1,4 @@
+import pytest
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -9,28 +10,27 @@ from conftest import browser_pids
 
 def test_store_crud_preserves_configuration_and_numbering(tmp_path):
     store = EnvironmentStore(tmp_path)
-    first_id = store.create("第一个", False, "zh-CN", "Asia/Shanghai")
-    second_id = store.create("第二个", True, "en-US", "America/New_York")
+    first_id = store.create("第一个", False)
+    second_id = store.create("第二个", True)
     first, second = store.list()
     assert suggested_name([first, second]) == "环境 03"
     assert [first.number, second.number] == ["000001", "000002"]
     assert 0 < first.seed < 2**32
 
-    store.update(first_id, "已编辑", True, "ja-JP", "Asia/Tokyo")
+    store.update(first_id, "已编辑", True)
     reloaded = EnvironmentStore(tmp_path)
     updated = reloaded.list()[0]
-    assert (updated.name, updated.headless, updated.locale, updated.timezone) == (
-        "已编辑", True, "ja-JP", "Asia/Tokyo",
-    )
+    assert (updated.name, updated.headless) == ("已编辑", True)
     assert (updated.number, updated.seed) == (first.number, first.seed)
     assert reloaded.list()[1] == second
 
     store.delete(first_id)
     assert store.list() == [second]
-    assert store.create("第三个", True, "zh-CN", "Asia/Shanghai") > second_id
+    assert store.create("第三个", True) > second_id
 
 
-def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_path):
+@pytest.mark.parametrize("headless", [False, True])
+def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_path, headless):
     store = EnvironmentStore(tmp_path)
     before = browser_pids(kernel)
     window = MainWindow(kernel, store)
@@ -42,9 +42,8 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
             default_name = dialog.name.text()
             name_active = dialog.focusWidget() is dialog.name or dialog.name.hasSelectedText()
             dialog.name.setText("可复制的环境")
-            dialog.modes[1].click()
+            dialog.modes[int(headless)].click()
             dialog.accept()
-            assert dialog.region is None
             assert dialog.minimumSize() == dialog.maximumSize()
             assert default_name == "环境 01"
             assert not name_active
@@ -56,21 +55,23 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
         assert window.name_label.text() == "可复制的环境"
         env = window.current()
         assert window.minimumSize() == window.maximumSize()
-        assert (env.locale, env.timezone) == ("auto", "auto")
-        assert env.headless
+        assert window.detail.currentWidget() == window.generating
+        qtbot.waitUntil(lambda: window.state(env) == "stopped", timeout=45_000)
+        snapshot = EnvironmentStore(tmp_path).fingerprints()[env.id]
+        assert snapshot["version"] == window.observed[env.id]["version"]
+        assert snapshot["gpuRenderer"]
+        assert not window.worker.browsers.contexts
+        assert bool(env.headless) == headless
 
         def edit():
             dialog = QApplication.activeModalWidget()
-            original_region = dialog.region.currentData()
-            dialog.region.setCurrentText("英国")
             dialog.name.setText("已编辑")
             dialog.accept()
-            assert original_region == ("auto", "auto")
 
         QTimer.singleShot(0, edit)
         qtbot.mouseClick(window.edit_button, Qt.MouseButton.LeftButton)
         assert window.current().name == "已编辑"
-        assert window.current().locale == "en-GB"
+        assert window.observed[env.id] == snapshot
         assert window.current().seed == env.seed
 
         qtbot.mouseClick(window.start_button, Qt.MouseButton.LeftButton)
@@ -79,10 +80,12 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
         QTimer.singleShot(0, lambda: ticked.append(True))
         qtbot.waitUntil(lambda: window.stop_button.isEnabled(), timeout=40_000)
         assert ticked
-        assert window.reading_state.text() == "本次启动读取"
 
         values = window.observed[env.id]
         expected = {label: values[key] for _, fields in OBSERVED_FIELDS for label, key in fields}
+        if values["exitCountry"] == values["region"]:
+            expected.pop("语言地区")
+        expected["出口地区"] = values["exitCountry"]
         measured = {}
         for row in range(window.actual.rowCount()):
             if window.actual.item(row, 2) is not None:
@@ -102,7 +105,7 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
 
         qtbot.mouseClick(window.stop_button, Qt.MouseButton.LeftButton)
         qtbot.waitUntil(lambda: window.state(env) == "stopped", timeout=30_000)
-        assert window.reading_state.text() == "上次启动读取"
+        assert window.observed[env.id] == store.fingerprints()[env.id]
         assert store.profile(env.id).exists()
 
         def confirm():
@@ -113,9 +116,10 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
         window.delete_environment()
         qtbot.waitUntil(lambda: window.env_list.count() == 0, timeout=20_000)
         assert not store.list()
+        assert not store.fingerprints()
         assert not store.profile(env.id).exists()
 
-        store.create("关闭时自动停止", True, "zh-CN", "Asia/Shanghai")
+        store.create("关闭时自动停止", True)
         window.reload()
         qtbot.mouseClick(window.start_button, Qt.MouseButton.LeftButton)
         qtbot.waitUntil(lambda: window.stop_button.isEnabled(), timeout=40_000)

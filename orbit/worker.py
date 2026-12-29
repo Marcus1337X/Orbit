@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -48,9 +49,17 @@ class BrowserWorker(QThread):
 
     async def execute(self, action: str, env: Environment) -> None:
         try:
-            if action == "start":
-                values = await self.browsers.start(env)
-                self.changed.emit(env.id, "running", values)
+            if action in ("generate", "start"):
+                generate = action == "generate"
+                values = await self.browsers.start(replace(env, headless=True) if generate else env)
+                if generate:
+                    await self.browsers.stop(env.id)
+                try:
+                    self.store.save_fingerprint(env.id, values)
+                except Exception:
+                    await self.browsers.stop(env.id)
+                    raise
+                self.changed.emit(env.id, "stopped" if generate else "running", values)
             elif action == "stop":
                 await self.browsers.stop(env.id)
                 self.changed.emit(env.id, "stopped", None)

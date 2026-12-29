@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 from pathlib import Path
@@ -133,35 +134,55 @@ async def read_fingerprint(context: BrowserContext, setup_search: bool, rename: 
         finally:
             await page.close()
 
-    # 隐藏页面不占用标签栏，断开调试会话时由内核销毁。
+    # 内部页和文件页使用界面语言包。用浏览器内存中的普通网页测量实际网页值。
     session = await context.browser.new_browser_cdp_session()
     try:
         target = await session.send("Target.createTarget", {
-            # 内部页面使用 Chromium 界面语言包，可能与网页语言不同。
-            "url": Path(__file__).with_name("probe.html").resolve().as_uri(),
-            "hidden": True, "background": True,
+            "url": "about:blank", "hidden": True, "background": True,
         })
         attached = await session.send("Target.attachToTarget", {"targetId": target["targetId"]})
-        response = asyncio.get_running_loop().create_future()
+        session_id = attached["sessionId"]
+        replies = {}
+        loop = asyncio.get_running_loop()
+        request = loop.create_future()
+        loaded = asyncio.Event()
 
         def receive(event):
-            if event["sessionId"] == attached["sessionId"] and not response.done():
-                message = json.loads(event["message"])
-                if message.get("id") == 1:
-                    response.set_result(message)
+            if event["sessionId"] != session_id:
+                return
+            message = json.loads(event["message"])
+            if message.get("method") == "Fetch.requestPaused" and not request.done():
+                request.set_result(message["params"]["requestId"])
+            elif message.get("method") == "Page.loadEventFired":
+                loaded.set()
+            elif message.get("id") in replies:
+                replies[message["id"]].set_result(message)
+
+        async def send(method, **params):
+            key = len(replies) + 1
+            replies[key] = loop.create_future()
+            await session.send("Target.sendMessageToTarget", {
+                "sessionId": session_id,
+                "message": json.dumps({"id": key, "method": method, "params": params}),
+            })
+            message = await replies[key]
+            if "error" in message:
+                raise RuntimeError(message["error"]["message"])
+            return message["result"]
 
         session.on("Target.receivedMessageFromTarget", receive)
-        await session.send("Target.sendMessageToTarget", {
-            "sessionId": attached["sessionId"],
-            "message": json.dumps({
-                "id": 1, "method": "Runtime.evaluate",
-                "params": {"expression": f"({PROBE_SCRIPT})()", "returnByValue": True},
-            }),
-        })
-        message = await asyncio.wait_for(response, timeout=25)
-        if "error" in message:
-            raise RuntimeError(message["error"]["message"])
-        result = message["result"]
+        async with asyncio.timeout(25):
+            await send("Page.enable")
+            url = "https://orbit.invalid/"
+            await send("Fetch.enable", patterns=[{"urlPattern": url}])
+            loaded.clear()
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(send("Page.navigate", url=url))
+                await send("Fetch.fulfillRequest", requestId=await request, responseCode=200,
+                           responseHeaders=[{"name": "Content-Type", "value": "text/html"}],
+                           body=base64.b64encode(b'<!doctype html><link rel="icon" href="data:,">').decode())
+            await loaded.wait()
+            result = await send("Runtime.evaluate", expression=f"({PROBE_SCRIPT})()", returnByValue=True)
         if "exceptionDetails" in result:
             raise RuntimeError(result["result"]["description"])
         values = result["result"]["value"]

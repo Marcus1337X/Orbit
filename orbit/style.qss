@@ -19,7 +19,8 @@ QPushButton#mode { background: #f8fafb; min-height: 34px; color: #596574; }
 QPushButton#mode:hover { background: #eef0f3; }
 QPushButton#mode:checked { background: #eef0f3; border-color: #8190a1; color: #263444; font-weight: 600; }
 QDialogButtonBox QPushButton { min-width: 50px; min-height: 30px; }
-QLabel#sectionTitle { font-weight: 600; border-bottom: 2px solid #475569; padding: 0 8px; }
+QFrame#sectionTitle { background: #e9eef4; border-bottom: 3px solid #475569; }
+QFrame#sectionTitle QLabel { color: #263444; font-weight: 700; }
 QLabel#heading { font-size: 16px; font-weight: 700; }
 QLabel#muted, QStatusBar, QLabel#caption { color: #596574; font-size: 13px; }
 QLabel#caption { font-size: 15px; font-weight: 600; }

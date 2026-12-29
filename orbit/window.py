@@ -17,6 +17,7 @@ from .worker import BrowserWorker
 
 
 ART = Path(__file__).with_name("art")
+SIDEBAR_WIDTH = 208
 COUNTRIES = json.loads((ART / "regions.json").read_text(encoding="utf-8"))
 
 
@@ -74,13 +75,20 @@ class TitleBar(QFrame):
         bar.addSpacing(8)
         brand = QLabel(window.windowTitle(), objectName="brand")
         bar.addWidget(brand)
+        if main:
+            brand.setFixedWidth(SIDEBAR_WIDTH - bar.contentsMargins().left() - mark.sizeHint().width() - 8)
+            section = QFrame(objectName="sectionTitle")
+            section.setFixedHeight(39)
+            heading = QHBoxLayout(section)
+            heading.setContentsMargins(21, 0, 18, 0)
+            heading.setSpacing(8)
+            section_icon = QLabel()
+            section_icon.setPixmap(icon("app-window").pixmap(18))
+            heading.addWidget(section_icon)
+            heading.addWidget(QLabel("环境"))
+            bar.addWidget(section)
         bar.addStretch()
         if main:
-            bar.addSpacing(46)
-            section = QLabel("环境配置", objectName="sectionTitle")
-            section.setFixedHeight(39)
-            bar.addWidget(section)
-            bar.addStretch()
             self.add_button(bar, "minimize", "最小化", "minus", window.showMinimized)
             self.maximize = self.add_button(bar, "maximize", "最大化", "square", window.toggle_maximize)
         self.add_button(bar, "closeWindow", "关闭", "x", window.close)
@@ -260,11 +268,7 @@ class DetailTable(QTableWidget):
     def fill(self, groups) -> None:
         self.clearSpans()
         self.setRowCount(0)
-        icons = {
-            "系统": ("app-window", "#475569"), "显示": ("monitor", "#2675cf"),
-            "硬件": ("cpu", "#b96313"), "区域": ("globe", "#098e73"),
-            "基础信息": ("info", "#475569"), "Chromix 参数": ("settings", "#475569"),
-        }
+        icons = {"系统": "app-window", "显示": "monitor", "硬件": "cpu", "区域": "globe"}
         for title, rows in groups:
             first = self.rowCount()
             for label, value in rows:
@@ -287,7 +291,7 @@ class DetailTable(QTableWidget):
                 item.setData(Qt.ItemDataRole.UserRole, value)
                 self.setItem(row, 2, item)
             badge = QLabel()
-            badge.setPixmap(icon(*icons[title]).pixmap(20))
+            badge.setPixmap(icon(icons[title], "#595959").pixmap(20))
             badge.setToolTip(title)
             badge.setAccessibleName(title)
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -365,7 +369,7 @@ class MainWindow(QMainWindow):
         split.setSpacing(0)
         layout.addLayout(split, 1)
         sidebar = QFrame(objectName="sidebar")
-        sidebar.setFixedWidth(208)
+        sidebar.setFixedWidth(SIDEBAR_WIDTH)
         left = QVBoxLayout(sidebar)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
@@ -417,7 +421,7 @@ class MainWindow(QMainWindow):
         emblem = QLabel()
         emblem.setFixedWidth(60)
         emblem.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        emblem.setPixmap(icon("fingerprint-pattern").pixmap(24))
+        emblem.setPixmap(icon("fingerprint-pattern", "#595959").pixmap(24))
         facts.addWidget(emblem)
         self.facts = {}
         for key in ("环境编号", "指纹种子", "内核版本"):
@@ -425,7 +429,7 @@ class MainWindow(QMainWindow):
             self.facts[key] = button
             facts.addWidget(button, 1)
         details.addWidget(summary)
-        self.actual = DetailTable("环境配置", self)
+        self.actual = DetailTable("环境", self)
         details.addWidget(self.actual, 1)
         footer = QFrame(objectName="footer")
         footer.setFixedHeight(56)

@@ -1,11 +1,13 @@
 import json
+from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox,
-    QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -18,24 +20,23 @@ ART = Path(__file__).with_name("art")
 COUNTRIES = json.loads((ART / "regions.json").read_text(encoding="utf-8"))
 
 
-def orbit_logo() -> QPixmap:
-    logo = QPixmap(88, 88)
-    logo.fill(Qt.GlobalColor.transparent)
-    with QPainter(logo) as painter:
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.translate(44, 44)
-        painter.rotate(-32)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#9589ff"))
-        painter.drawEllipse(-25, -25, 50, 50)
-        painter.setPen(QPen(QColor("#f3f2ff"), 4))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(QRectF(-40, -12, 80, 24))
-        painter.setBrush(QColor("#62e6d2"))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(26, -14, 12, 12)
-    logo.setDevicePixelRatio(2)
-    return logo
+@lru_cache
+def icon(name: str, color: str = "#586884") -> QIcon:
+    source = (ART / "lucide" / f"{name}.svg").read_bytes()
+    renderer = QSvgRenderer(source.replace(b"currentColor", color.encode()))
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    with QPainter(pixmap) as painter:
+        renderer.render(painter)
+    return QIcon(pixmap)
+
+
+def suggested_name(environments: list[Environment]) -> str:
+    names = {env.name for env in environments}
+    number = len(environments) + 1
+    while f"环境 {number:02d}" in names:
+        number += 1
+    return f"环境 {number:02d}"
 
 
 STATUSES = {
@@ -59,7 +60,7 @@ def mode_name(headless: bool) -> str:
 
 
 class TitleBar(QFrame):
-    def __init__(self, window):
+    def __init__(self, window, symbol="orbit"):
         super().__init__(window, objectName="titleBar")
         window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setFixedHeight(40)
@@ -67,18 +68,18 @@ class TitleBar(QFrame):
         bar.setContentsMargins(14, 0, 0, 0)
         bar.setSpacing(0)
         main = isinstance(window, QMainWindow)
-        if main:
-            mark = QLabel()
-            mark.setPixmap(window.windowIcon().pixmap(30, 30))
-            bar.addWidget(mark)
-            bar.addSpacing(7)
+        mark = QLabel()
+        mark.setPixmap(icon(symbol, "#5956de").pixmap(25 if main else 19))
+        bar.addWidget(mark)
+        bar.addSpacing(8)
         bar.addWidget(QLabel(window.windowTitle(), objectName="brand"), 1)
         if main:
-            self.add_button(bar, "minimize", "最小化", "\ue921", window.showMinimized)
-        self.add_button(bar, "closeWindow", "关闭", "\ue8bb", window.close)
+            self.add_button(bar, "minimize", "最小化", "minus", window.showMinimized)
+        self.add_button(bar, "closeWindow", "关闭", "x", window.close)
 
     def add_button(self, bar, name, title, glyph, action):
-        button = QPushButton(glyph, objectName=name)
+        button = QPushButton(objectName=name)
+        button.setIcon(icon(glyph))
         button.setAutoDefault(False)
         button.setFixedSize(46, 40)
         button.setAccessibleName(title)
@@ -94,29 +95,40 @@ class TitleBar(QFrame):
 
 
 class EnvironmentDialog(QDialog):
-    def __init__(self, parent, env: Environment | None = None):
+    def __init__(self, parent, env: Environment | None = None, default_name: str = "环境 01"):
         super().__init__(parent)
         self.setWindowTitle("编辑环境" if env else "添加环境")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(TitleBar(self))
-        form = QFormLayout()
+        layout.addWidget(TitleBar(self, "square-pen" if env else "layers"))
+        form = QVBoxLayout()
         layout.addLayout(form)
-        form.setContentsMargins(20, 18, 20, 18)
-        form.setHorizontalSpacing(14)
-        form.setVerticalSpacing(12)
-        self.name = QLineEdit(env.name if env else "")
+        form.setContentsMargins(22, 18, 22, 20)
+        form.setSpacing(8)
+        form.addWidget(QLabel("环境名称", objectName="fieldLabel"))
+        self.name = QLineEdit(env.name if env else default_name)
+        self.name.addAction(icon("tag"), QLineEdit.ActionPosition.LeadingPosition)
         self.name.setPlaceholderText("输入环境名称")
         self.name.setMaxLength(80)
-        self.mode = QComboBox()
-        self.mode.addItem("有头", False)
-        self.mode.addItem("无头", True)
-        form.addRow("名称", self.name)
-        form.addRow("运行方式", self.mode)
+        form.addWidget(self.name)
+        form.addSpacing(6)
+        form.addWidget(QLabel("运行方式", objectName="fieldLabel"))
+        modes = QHBoxLayout()
+        modes.setSpacing(10)
+        form.addLayout(modes)
+        self.modes = []
+        for headless, symbol in ((False, "eye"), (True, "eye-off")):
+            option = QPushButton(mode_name(headless), objectName="mode")
+            option.setIcon(icon(symbol, "#5956de"))
+            option.setCheckable(True)
+            option.setAutoExclusive(True)
+            option.setAutoDefault(False)
+            option.setChecked(headless == (env.headless if env else False))
+            modes.addWidget(option)
+            self.modes.append(option)
         self.region = None
         if env:
-            self.mode.setCurrentIndex(int(env.headless))
             self.region = QComboBox()
             for label, locale, timezone in REGIONS:
                 self.region.addItem(label, (locale, timezone))
@@ -128,24 +140,28 @@ class EnvironmentDialog(QDialog):
                 self.region.addItem(f"{env.locale} / {env.timezone}", (env.locale, env.timezone))
                 index = self.region.count() - 1
             self.region.setCurrentIndex(index)
-            form.addRow("语言与时区", self.region)
+            form.addSpacing(6)
+            form.addWidget(QLabel("语言与时区", objectName="fieldLabel"))
+            form.addWidget(self.region)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         save = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        save.setText("保存")
+        save.setText("保存" if env else "创建")
+        save.setDefault(True)
         save.setProperty("primary", True)
         save.setEnabled(bool(self.name.text().strip()))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.name.textChanged.connect(lambda text: save.setEnabled(bool(text.strip())))
-        form.addRow(buttons)
-        self.setFixedSize(350, self.sizeHint().height())
+        form.addSpacing(14)
+        form.addWidget(buttons)
+        self.setFixedSize(368, self.sizeHint().height())
         self.name.setFocus()
         self.name.selectAll()
 
     def values(self) -> tuple[str, bool, str, str]:
         locale, timezone = self.region.currentData() if self.region else ("auto", "auto")
-        return self.name.text().strip(), self.mode.currentData(), locale, timezone
+        return self.name.text().strip(), self.modes[1].isChecked(), locale, timezone
 
 
 class DetailTable(QTableWidget):
@@ -175,8 +191,11 @@ class DetailTable(QTableWidget):
     def fill(self, groups) -> None:
         self.clearSpans()
         self.setRowCount(0)
-        icons = {"系统": 0xE770, "显示": 0xE7F4, "硬件": 0xE950, "区域": 0xE774,
-                 "基础信息": 0xE946, "Chromix 参数": 0xE713}
+        icons = {
+            "系统": ("app-window", "#6254df"), "显示": ("monitor", "#2675cf"),
+            "硬件": ("cpu", "#b96313"), "区域": ("globe", "#098e73"),
+            "基础信息": ("info", "#6254df"), "Chromix 参数": ("settings", "#6254df"),
+        }
         for title, rows in groups:
             first = self.rowCount()
             for label, value in rows:
@@ -199,7 +218,8 @@ class DetailTable(QTableWidget):
             holder = QWidget()
             icon_layout = QVBoxLayout(holder)
             icon_layout.setContentsMargins(0, 0, 0, 0)
-            badge = QLabel(chr(icons[title]))
+            badge = QLabel()
+            badge.setPixmap(icon(*icons[title]).pixmap(20))
             badge.setFixedSize(36, 36)
             badge.setProperty("group", title)
             icon_layout.addWidget(badge, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -271,8 +291,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(shell)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        logo = orbit_logo()
-        self.setWindowIcon(QIcon(logo))
+        self.setWindowIcon(icon("orbit", "#5956de"))
         layout.addWidget(TitleBar(self))
         self.flags = QPixmap(str(ART / "flags.png"))
         split = QHBoxLayout()
@@ -287,6 +306,9 @@ class MainWindow(QMainWindow):
         header.setFixedHeight(44)
         bar = QHBoxLayout(header)
         bar.setContentsMargins(18, 0, 16, 0)
+        list_icon = QLabel()
+        list_icon.setPixmap(icon("layers").pixmap(16))
+        bar.addWidget(list_icon)
         bar.addWidget(QLabel("环境列表", objectName="listTitle"))
         self.count_label = QLabel(objectName="count")
         bar.addStretch()
@@ -298,7 +320,8 @@ class MainWindow(QMainWindow):
         self.env_list.customContextMenuRequested.connect(self.environment_menu)
         self.env_list.currentItemChanged.connect(self.refresh_detail)
         left.addWidget(self.env_list)
-        new_button = QPushButton("＋  添加环境", objectName="newEnvironment")
+        new_button = QPushButton("添加环境", objectName="newEnvironment")
+        new_button.setIcon(icon("plus", "#ffffff"))
         new_button.setFixedHeight(44)
         new_button.clicked.connect(self.create_environment)
         add_area = QHBoxLayout()
@@ -369,11 +392,14 @@ class MainWindow(QMainWindow):
         toolbar.addStretch()
         nav.addWidget(self.reading_state)
         self.edit_button = QPushButton("编辑")
+        self.edit_button.setIcon(icon("square-pen", "#586884"))
         self.edit_button.clicked.connect(self.edit_environment)
         self.stop_button = QPushButton("停止", objectName="stop")
+        self.stop_button.setIcon(icon("square", "#c73753"))
         self.stop_button.clicked.connect(self.stop_environment)
         self.start_button = QPushButton("启动")
         self.start_button.setProperty("primary", True)
+        self.start_button.setIcon(icon("play", "#ffffff"))
         self.start_button.clicked.connect(self.start_environment)
         for button in (self.edit_button, self.stop_button, self.start_button):
             toolbar.addWidget(button)
@@ -520,7 +546,7 @@ class MainWindow(QMainWindow):
         menu.exec(self.env_list.viewport().mapToGlobal(point))
 
     def create_environment(self) -> None:
-        dialog = EnvironmentDialog(self)
+        dialog = EnvironmentDialog(self, default_name=suggested_name(list(self.environments.values())))
         if dialog.exec():
             try:
                 self.reload(self.store.create(*dialog.values()))

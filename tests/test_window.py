@@ -2,7 +2,7 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from orbit.environments import EnvironmentStore
-from orbit.window import MainWindow, OBSERVED_FIELDS
+from orbit.window import MainWindow, OBSERVED_FIELDS, suggested_name
 
 from conftest import browser_pids
 
@@ -12,6 +12,7 @@ def test_store_crud_preserves_configuration_and_numbering(tmp_path):
     first_id = store.create("第一个", False, "zh-CN", "Asia/Shanghai")
     second_id = store.create("第二个", True, "en-US", "America/New_York")
     first, second = store.list()
+    assert suggested_name([first, second]) == "环境 03"
     assert [first.number, second.number] == ["000001", "000002"]
     assert 0 < first.seed < 2**32
 
@@ -38,12 +39,14 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
     try:
         def create():
             dialog = QApplication.activeModalWidget()
+            default_name = dialog.name.text()
             dialog.name.setText("可复制的环境")
-            dialog.mode.setCurrentIndex(1)
+            dialog.modes[1].click()
             dialog.accept()
             assert dialog.region is None
             assert dialog.minimumSize() == dialog.maximumSize()
-            assert [dialog.mode.itemText(i) for i in range(dialog.mode.count())] == ["有头", "无头"]
+            assert default_name == "环境 01"
+            assert [button.text() for button in dialog.modes] == ["有头", "无头"]
 
         QTimer.singleShot(0, create)
         new_button = window.findChild(type(window.start_button), "newEnvironment")

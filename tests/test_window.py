@@ -1,5 +1,3 @@
-import sqlite3
-
 import pytest
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -8,20 +6,6 @@ from orbit.environments import EnvironmentStore
 from orbit.window import MainWindow, OBSERVED_FIELDS, suggested_name
 
 from conftest import browser_pids
-
-
-def test_existing_environment_keeps_number_and_profile(tmp_path):
-    db = sqlite3.connect(tmp_path / "environments.sqlite3")
-    with db:
-        db.execute("CREATE TABLE environments (id INTEGER PRIMARY KEY, name, headless, seed, platform, locale, timezone)")
-        db.execute("INSERT INTO environments VALUES (12, '旧环境', 0, 42, 'windows', 'auto', 'auto')")
-    db.close()
-    store = EnvironmentStore(tmp_path)
-    store.create("新环境", True)
-    old, new = EnvironmentStore(tmp_path).list()
-    assert old.number == "000012" and old.seed == 42
-    assert store.profile(old.id).name == "000012"
-    assert new.number != old.number
 
 
 def test_store_crud_preserves_configuration_and_numbering(tmp_path):

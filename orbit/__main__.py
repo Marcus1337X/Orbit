@@ -17,7 +17,7 @@ def main() -> int:
     app.setFont(QFont("Microsoft YaHei UI", 10))
     app.setStyleSheet(Path(__file__).with_name("style.qss").read_text(encoding="utf-8"))
 
-    data_dir = Path(os.environ["LOCALAPPDATA"]) / "Orbit" / "data"
+    data_dir = Path(os.environ["LOCALAPPDATA"]) / "Orbit" / "workspace"
     data_dir.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(data_dir / "orbit.lock"))
     lock.setStaleLockTime(0)

@@ -32,19 +32,13 @@ class EnvironmentStore:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS environments (
                     id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id BETWEEN 1 AND 999999),
-                    number TEXT NOT NULL,
+                    number TEXT NOT NULL UNIQUE,
                     name TEXT NOT NULL,
                     headless INTEGER NOT NULL,
                     seed INTEGER NOT NULL,
-                    platform TEXT NOT NULL,
-                    locale TEXT NOT NULL,
-                    timezone TEXT NOT NULL
+                    platform TEXT NOT NULL
                 )
             """)
-            if not any(row["name"] == "number" for row in db.execute("PRAGMA table_info(environments)")):
-                db.execute("ALTER TABLE environments ADD COLUMN number TEXT")
-                db.execute("UPDATE environments SET number = printf('%06d', id)")
-            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS env_number ON environments(number)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS fingerprints (
                     env_id INTEGER PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
@@ -116,8 +110,8 @@ class EnvironmentStore:
             else:
                 raise RuntimeError("六位环境编号已用完。")
             result = db.execute(
-                "INSERT INTO environments (number, name, headless, seed, platform, locale, timezone) "
-                "VALUES (?, ?, ?, ?, 'windows', 'auto', 'auto')",
+                "INSERT INTO environments (number, name, headless, seed, platform) "
+                "VALUES (?, ?, ?, ?, 'windows')",
                 (number, name, headless, seed),
             )
             return result.lastrowid

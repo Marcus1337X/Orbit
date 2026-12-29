@@ -682,7 +682,7 @@ class MainWindow(QMainWindow):
             row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.env_list.setItemWidget(item, row)
         row.findChild(QLabel, "dot").setPixmap(icon("circle", color).pixmap(10))
-        code = self.observed.get(env.id, {}).get("exitCountry")
+        code = self.observed[env.id]["exitCountry"] if env.id in self.observed else None
         flag = row.findChild(QLabel, "flag")
         if code in COUNTRIES:
             flag.setPixmap(QIcon(str(ART / "flags" / f"{code.lower()}.svg")).pixmap(20, 15))
@@ -754,7 +754,7 @@ class MainWindow(QMainWindow):
             groups = []
             for group, fields in OBSERVED_FIELDS:
                 rows = [(label, observed[key]) for label, key in fields]
-                if group == "区域" and "exitCountry" in observed:
+                if group == "区域":
                     if observed["exitCountry"] == observed["region"]:
                         rows.pop(0)
                     rows.insert(0, ("出口地区", observed["exitCountry"]))

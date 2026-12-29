@@ -10,6 +10,10 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .environments import EnvironmentStore
+from .mouse import (
+    ACTIONS, EASING, LOCATIONS, OPTIONS, PATHS, coordinate, distance,
+    mouse_action, mouse_fields, selector, timing, trajectory,
+)
 
 
 @dataclass(frozen=True)
@@ -17,6 +21,7 @@ class Parameter:
     label: str
     default: str
     parse: Callable[[str], object]
+    choices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,7 @@ class Node:
     icon: str
     inputs: dict[str, Parameter]
     execute: Callable[..., Awaitable[str]]
+    fields: Callable[[dict], set] = set
 
 
 def web_url(value):
@@ -56,9 +62,35 @@ async def wait_fixed(run, duration):
 NODES = {
     "open": Node("打开网页", "globe", {"url": Parameter("网址", "https://www.google.com/", web_url)}, open_url),
     "wait": Node("固定等待", "clock", {"duration": Parameter("等待（毫秒）", "1000", milliseconds)}, wait_fixed),
+    "mouse": Node("鼠标操作", "mouse-pointer-2", {
+        "action": Parameter("操作", "左键", str, ACTIONS),
+        "mode": Parameter("定位", "元素", str, LOCATIONS),
+        "selector": Parameter("定位规则", "", selector),
+        "x": Parameter("X", "0", coordinate),
+        "y": Parameter("Y", "0", coordinate),
+        "target": Parameter("终点规则", "", selector),
+        "to_x": Parameter("终点 X", "0", coordinate),
+        "to_y": Parameter("终点 Y", "0", coordinate),
+        "dx": Parameter("横向滚动", "0", distance),
+        "dy": Parameter("纵向滚动", "500", distance),
+        "path": Parameter("移动方式", "直线", str, PATHS),
+        "track": Parameter("轨迹", "", trajectory),
+        "easing": Parameter("速度", "匀速", str, EASING),
+        "move_ms": Parameter("移动毫秒", "250", timing),
+        "initial": Parameter("起始位置", "当前位置", str, ("当前位置", "指定")),
+        "start_x": Parameter("起点 X", "0", coordinate),
+        "start_y": Parameter("起点 Y", "0", coordinate),
+        "aim": Parameter("元素位置", "中心", str, ("中心", "偏移")),
+        "offset_x": Parameter("偏移 X", "0", distance),
+        "offset_y": Parameter("偏移 Y", "0", distance),
+        "hold_ms": Parameter("按住毫秒", "0", timing),
+        "interval_ms": Parameter("操作间隔", "0", timing),
+        "seed": Parameter("随机种子", "1", coordinate),
+    }, mouse_action, mouse_fields),
 }
 
 REFERENCE = re.compile(r"\{\{(\w+)\}\}")
+MOUSE_DEFAULTS = {key: NODES["mouse"].inputs[key].default for key in OPTIONS}
 
 
 @dataclass
@@ -77,7 +109,8 @@ class Step:
     @classmethod
     def new(cls, kind):
         node = NODES[kind]
-        return cls(kind, node.title, {k: p.default for k, p in node.inputs.items()})
+        return cls(kind, node.title, {k: p.default for k, p in node.inputs.items()
+                                     if kind != "mouse" or k not in OPTIONS})
 
     @classmethod
     def load(cls, data):
@@ -89,12 +122,24 @@ class Step:
             step.id = uuid4().hex
         return copy
 
-    def parameters(self, variables=None):
+    def settings(self, defaults=None):
+        if self.kind == "mouse":
+            return MOUSE_DEFAULTS | (defaults or {}) | self.inputs
+        return self.inputs
+
+    def parameters(self, variables=None, defaults=None):
         if self.output and not self.output.isidentifier():
             raise ValueError("输出变量名无效")
         result = {}
-        for key, spec in NODES[self.kind].inputs.items():
-            raw = self.inputs[key].strip()
+        node = NODES[self.kind]
+        inputs = self.settings(defaults)
+        active = node.fields(inputs)
+        for key, spec in node.inputs.items():
+            if key not in active:
+                continue
+            raw = inputs[key].strip()
+            if spec.choices and raw not in spec.choices:
+                raise ValueError(f"{spec.label}选项无效")
             if "{{" in raw or "}}" in raw:
                 plain = REFERENCE.sub("", raw)
                 if "{{" in plain or "}}" in plain:
@@ -134,6 +179,17 @@ class FlowStore:
         self.connect = store.connect
         with self.connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS flows (id INTEGER PRIMARY KEY, document TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS flow_defaults (kind TEXT PRIMARY KEY, settings TEXT NOT NULL)")
+
+    def mouse_defaults(self):
+        with self.connect() as db:
+            row = db.execute("SELECT settings FROM flow_defaults WHERE kind='mouse'").fetchone()
+            return json.loads(row[0]) if row else MOUSE_DEFAULTS.copy()
+
+    def save_mouse_defaults(self, settings):
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO flow_defaults VALUES ('mouse', ?)",
+                       (json.dumps(settings, ensure_ascii=False),))
 
     def list(self):
         with self.connect() as db:
@@ -180,6 +236,7 @@ class FlowRun:
         self.deadline = None
         self.current = None
         self.page = None
+        self.pointer = (0, 0)
         self.stop_reason = ""
         self.task = None
 

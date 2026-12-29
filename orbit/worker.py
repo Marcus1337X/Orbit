@@ -6,6 +6,7 @@ from PySide6.QtCore import QThread, Signal
 from .browser import Browsers
 from .environments import Environment, EnvironmentStore
 from .flows import FlowRun, RunEvent
+from .picker import inspect_element, record_motion, verify_element
 
 
 class BrowserWorker(QThread):
@@ -13,6 +14,7 @@ class BrowserWorker(QThread):
     failed = Signal(int, str, str)
     progress = Signal(object)
     flow_finished = Signal(str)
+    picked = Signal(str, str)
 
     def __init__(self, kernel: Path, store: EnvironmentStore, parent=None):
         super().__init__(parent)
@@ -23,6 +25,7 @@ class BrowserWorker(QThread):
         self.browsers = Browsers(kernel, store, self.browser_exited)
         self.flow = None
         self.flow_env = None
+        self.picker = None
 
     def run(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -35,6 +38,9 @@ class BrowserWorker(QThread):
     async def serve(self) -> None:
         await self.shutdown_requested.wait()
         self.control_flow("stop")
+        if self.picker:
+            self.picker.cancel()
+            await asyncio.wait([self.picker])
         await asyncio.gather(*self.tasks)
         try:
             await self.browsers.close()
@@ -46,6 +52,48 @@ class BrowserWorker(QThread):
 
     def shutdown(self) -> None:
         self.loop.call_soon_threadsafe(self.shutdown_requested.set)
+
+    def request_picker(self, env_id, action, rule=""):
+        self.loop.call_soon_threadsafe(self.schedule_picker, env_id, action, rule)
+
+    def schedule_picker(self, env_id, action, rule):
+        if action == "取消":
+            if self.picker:
+                self.picker.cancel()
+            return
+        self.picker = self.loop.create_task(self.pick(env_id, action, rule))
+        self.picker.add_done_callback(self.picker_done)
+
+    def picker_done(self, task):
+        self.picker = None
+        try:
+            value, status = task.result()
+        except asyncio.CancelledError:
+            value, status = "", "已取消"
+        except TimeoutError:
+            value, status = "", "未找到可操作元素"
+        except Exception as error:
+            value, status = "", str(error).splitlines()[0]
+        self.picked.emit(value, status)
+
+    async def pick(self, env_id, action, rule):
+        context = self.browsers.contexts.get(env_id)
+        if not context:
+            raise ValueError("环境已关闭")
+        pages = [p for p in context.pages if await p.evaluate("document.visibilityState === 'visible'")]
+        if len(pages) != 1:
+            raise ValueError("请仅保留一个可见的浏览器窗口")
+        page = pages[0]
+        await page.bring_to_front()
+        if action == "录制":
+            value = await record_motion(page)
+            return value, "已录制" if value else "已取消"
+        if action == "拾取":
+            rule = await inspect_element(page)
+            if not rule:
+                return "", "已取消"
+        await verify_element(page, rule)
+        return rule if action == "拾取" else "", "已拾取" if action == "拾取" else "验证通过"
 
     def start_flow(self, env, flow, start=None, single=False):
         self.loop.call_soon_threadsafe(self.schedule_flow, env, flow, start, single)

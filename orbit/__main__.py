@@ -4,16 +4,25 @@ from pathlib import Path
 
 from PySide6.QtCore import QLockFile
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QProxyStyle, QStyle
 
 from .environments import EnvironmentStore
 from .window import MainWindow
 
 
+class OrbitStyle(QProxyStyle):
+    def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
+            return 3000
+        if hint == QStyle.StyleHint.SH_ToolTip_FallAsleepDelay:
+            return 0
+        return super().styleHint(hint, option, widget, returnData)
+
+
 def main() -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Orbit")
-    app.setStyle("Fusion")
+    app.setStyle(OrbitStyle("Fusion"))
     app.setFont(QFont("Microsoft YaHei UI", 10))
     app.setStyleSheet(Path(__file__).with_name("style.qss").read_text(encoding="utf-8"))
 

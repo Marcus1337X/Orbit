@@ -42,8 +42,8 @@ class LocalPage(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def local_origin():
-    with ThreadingHTTPServer(("127.0.0.1", 0), LocalPage) as server:
+def local_origin(handler=LocalPage):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:

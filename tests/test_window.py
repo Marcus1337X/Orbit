@@ -46,6 +46,34 @@ def test_store_crud_preserves_configuration_and_numbering(tmp_path):
     assert store.create("第三个", True) > second_id
 
 
+def test_environment_limits(qtbot, kernel, tmp_path):
+    store = EnvironmentStore(tmp_path)
+    ids = [store.create(f"环境 {i}", False) for i in range(10)]
+    with pytest.raises(RuntimeError, match="10"):
+        store.create("超出上限", True)
+    window = MainWindow(kernel, store)
+    qtbot.addWidget(window)
+    window.show()
+    try:
+        assert not window.new_button.isEnabled()
+        store.delete(ids[-1])
+        window.browser_changed(ids[-1], "deleted", None)
+        assert window.new_button.isEnabled()
+        window.env_list.setCurrentRow(1)
+        for state in ("generating", "starting", "running", "stopping"):
+            window.browser_changed(ids[0], state, None)
+            assert not window.start_button.isEnabled()
+            assert not window.new_button.isEnabled()
+        window.browser_changed(ids[0], "exited", None)
+        assert window.start_button.isEnabled()
+        assert window.new_button.isEnabled()
+        store.create("补位", True)
+        assert len(store.list()) == 10
+    finally:
+        window.close()
+        qtbot.waitUntil(lambda: not window.worker.isRunning())
+
+
 def test_maximize_and_restore(qtbot, kernel, tmp_path):
     window = MainWindow(kernel, EnvironmentStore(tmp_path))
     qtbot.addWidget(window)

@@ -1,0 +1,31 @@
+name: Windows 回归测试
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'orbit/**'
+      - 'tests/**'
+      - 'Build-Orbit.ps1'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 安装并校验 Chromix 和 uv
+        run: ./Build-Orbit.ps1
+      - name: 串行运行真实内核和窗口测试
+        run: |
+          $uv = Join-Path $env:LOCALAPPDATA 'Orbit\runtime\uv-0.14.0\uv.exe'
+          & $uv run --locked --python 3.12 python -m pytest -q --tb=short

@@ -1,6 +1,7 @@
 import asyncio
 import os
 import signal
+import threading
 from pathlib import Path
 from time import monotonic
 
@@ -9,7 +10,56 @@ import pytest
 from orbit.browser import Browsers, exit_region, needs_search_setup, read_fingerprint
 from orbit.environments import EnvironmentStore
 
-from conftest import browser_pids, local_origin
+from conftest import LocalPage, browser_pids, local_origin
+
+
+@pytest.mark.parametrize("slow_document", [False, True], ids=["slow-image", "slow-document"])
+def test_restore_slow_page(kernel, tmp_path, slow_document):
+    release = threading.Event()
+    release.set()
+
+    class SlowPage(LocalPage):
+        def do_GET(self):
+            if self.path == "/image":
+                if not slow_document:
+                    release.wait(40)
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+            elif self.path == "/":
+                if slow_document:
+                    release.wait(30)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b'<!doctype html><img src="/image">')
+            else:
+                super().do_GET()
+
+    async def run(origin):
+        store = EnvironmentStore(tmp_path)
+        store.create("慢页面", False)
+        env = store.list()[0]
+        browsers = Browsers(kernel, store, lambda _: None)
+        try:
+            await browsers.start(env)
+            await browsers.contexts[env.id].pages[0].goto(origin)
+            await browsers.stop(env.id)
+            release.clear()
+            await browsers.start(env)
+            page, = browsers.contexts[env.id].pages
+            await page.wait_for_url(origin + "/", wait_until="domcontentloaded")
+            if not slow_document:
+                assert await page.evaluate("document.readyState") == "interactive"
+            release.set()
+            await page.wait_for_load_state()
+        finally:
+            release.set()
+            await browsers.close()
+
+    with local_origin(SlowPage) as origin:
+        asyncio.run(run(origin))
 
 
 def test_google_start_and_tab_restore(kernel, tmp_path):
@@ -166,9 +216,16 @@ def test_profiles_are_isolated_and_survive_restart(kernel, tmp_path):
         baseline = browser_pids(kernel)
         browsers = Browsers(kernel, store, lambda _: None)
         try:
-            await asyncio.gather(browsers.start(first), browsers.start(second))
-            assert browsers.contexts[first.id] != browsers.contexts[second.id]
+            result, blocked = await asyncio.gather(
+                browsers.start(first), browsers.start(second), return_exceptions=True,
+            )
+            assert isinstance(result, dict)
+            assert isinstance(blocked, RuntimeError) and "只能运行一个环境" in str(blocked)
+            with pytest.raises(RuntimeError, match="只能运行一个环境"):
+                await browsers.start(second, generate=True)
             for env, marker in ((first, "profile-a"), (second, "profile-b")):
+                if env == second:
+                    await browsers.start(second)
                 page = browsers.contexts[env.id].pages[0]
                 await page.goto(origin)
                 assert await page.evaluate("localStorage.getItem('profile')") is None
@@ -177,8 +234,7 @@ def test_profiles_are_isolated_and_survive_restart(kernel, tmp_path):
                 await browsers.contexts[env.id].add_cookies([
                     {"url": origin, "name": "profile", "value": marker, "expires": 2_100_000_000}
                 ])
-            await browsers.stop(first.id)
-            await browsers.stop(second.id)
+                await browsers.stop(env.id)
             for env, marker in ((first, "profile-a"), (second, "profile-b")):
                 await browsers.start(env)
                 page = browsers.contexts[env.id].pages[0]

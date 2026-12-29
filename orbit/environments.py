@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+MAX_ENVIRONMENTS = 10
+
+
 @dataclass(frozen=True)
 class Environment:
     id: int
@@ -71,6 +74,8 @@ class EnvironmentStore:
         seed = secrets.randbelow(2**32 - 1) + 1
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT COUNT(*) FROM environments").fetchone()[0] >= MAX_ENVIRONMENTS:
+                raise RuntimeError(f"最多添加 {MAX_ENVIRONMENTS} 个环境。")
             # 从随机位置开始，冲突时顺序查找空闲编号。
             start = secrets.randbelow(900_000)
             for offset in range(900_000):

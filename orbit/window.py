@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
-from .environments import Environment, EnvironmentStore
+from .environments import MAX_ENVIRONMENTS, Environment, EnvironmentStore
 from .worker import BrowserWorker
 
 
@@ -394,13 +394,13 @@ class MainWindow(QMainWindow):
         self.env_list.customContextMenuRequested.connect(self.environment_menu)
         self.env_list.currentItemChanged.connect(self.refresh_detail)
         left.addWidget(self.env_list)
-        new_button = QPushButton("添加环境", objectName="newEnvironment")
-        new_button.setIcon(icon("plus", "#ffffff"))
-        new_button.setFixedHeight(36)
-        new_button.clicked.connect(self.create_environment)
+        self.new_button = QPushButton("添加环境", objectName="newEnvironment")
+        self.new_button.setIcon(icon("plus", "#ffffff"))
+        self.new_button.setFixedHeight(36)
+        self.new_button.clicked.connect(self.create_environment)
         add_area = QHBoxLayout()
         add_area.setContentsMargins(16, 10, 16, 10)
-        add_area.addWidget(new_button)
+        add_area.addWidget(self.new_button)
         left.addLayout(add_area)
         split.addWidget(sidebar)
         self.detail = QStackedWidget()
@@ -556,7 +556,15 @@ class MainWindow(QMainWindow):
         self.env_list.blockSignals(False)
         self.refresh_detail()
 
+    def browser_available(self) -> bool:
+        return not any(state in ("generating", "starting", "running", "stopping") for state in self.states.values())
+
     def refresh_detail(self) -> None:
+        available = self.browser_available()
+        full = len(self.environments) >= MAX_ENVIRONMENTS
+        self.new_button.setEnabled(available and not full)
+        hint = "" if available else "请先停止当前环境"
+        self.new_button.setToolTip(f"最多添加 {MAX_ENVIRONMENTS} 个环境" if full else hint)
         env = self.current()
         if env is None:
             self.detail.setCurrentIndex(0)
@@ -567,7 +575,8 @@ class MainWindow(QMainWindow):
             return
         self.detail.setCurrentIndex(1)
         idle = state in ("stopped", "exited")
-        self.start_button.setEnabled(idle)
+        self.start_button.setEnabled(idle and available)
+        self.start_button.setToolTip(hint if idle else "")
         self.stop_button.setEnabled(state == "running")
         show_stop = state in ("running", "stopping")
         self.start_button.setVisible(not show_stop)
@@ -609,7 +618,8 @@ class MainWindow(QMainWindow):
         idle = state in ("stopped", "exited")
         menu = QMenu(self)
         for text, callback, enabled in (
-            ("启动", self.start_environment, idle), ("停止", self.stop_environment, state == "running"),
+            ("启动", self.start_environment, idle and self.browser_available()),
+            ("停止", self.stop_environment, state == "running"),
             ("编辑", self.edit_environment, idle), ("重置", self.reset_environment, idle),
             ("删除", self.delete_environment, idle),
         ):
@@ -667,7 +677,7 @@ class MainWindow(QMainWindow):
 
     def start_environment(self) -> None:
         env = self.current()
-        if env and self.state(env) in ("stopped", "exited"):
+        if env and self.state(env) in ("stopped", "exited") and self.browser_available():
             self.browser_changed(env.id, "starting", None)
             self.worker.submit("start", env)
 
@@ -690,8 +700,7 @@ class MainWindow(QMainWindow):
             item = self.env_list.item(row)
             if item.data(Qt.ItemDataRole.UserRole) == env_id:
                 self.update_row(item, self.environments[env_id])
-                if self.env_list.currentRow() == row:
-                    self.refresh_detail()
+                self.refresh_detail()
                 break
 
     def operation_failed(self, env_id: int, action: str, error: str) -> None:
@@ -700,12 +709,21 @@ class MainWindow(QMainWindow):
         if action == "delete":
             self.reload()
         message = "指纹生成失败。" if action == "generate" else f"{verbs[action]}环境失败。"
+        launch_timeout = action == "start" and (
+            "launch_persistent_context: Timeout" in error or 'waiting for event "page"' in error
+        )
+        if launch_timeout:
+            message = "浏览器启动超时。"
         box = QMessageBox(QMessageBox.Icon.Warning, "Orbit", message,
                           QMessageBox.StandardButton.Ok, self)
         if env_id in self.environments:
             box.setInformativeText(f"环境编号 {self.environments[env_id].number}")
         if "无法识别出口 IP" in error:
             box.setInformativeText(error)
+        elif launch_timeout and env_id in self.environments:
+            env = self.environments[env_id]
+            hint = "请检查网络后重试。" if env.headless else "重试时，若网页一直在加载，请按 Esc 停止加载。"
+            box.setInformativeText(f"环境编号 {env.number}\n{hint}")
         box.setDetailedText(error)
         box.button(QMessageBox.StandardButton.Ok).setText("确定")
         box.exec()

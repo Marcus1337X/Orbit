@@ -41,6 +41,7 @@ QPushButton[primary="true"], QPushButton#newEnvironment { background: #475569; c
 QPushButton[primary="true"]:hover, QPushButton#newEnvironment:hover { background: #334155; }
 QPushButton:disabled { background: #e4e6eb; color: #898e97; }
 QPushButton#newEnvironment { font-weight: 600; font-size: 15px; }
+QPushButton#newEnvironment:disabled, QPushButton[primary="true"]:disabled { background: #e4e6eb; color: #737e8c; }
 QPushButton#stop { color: #c73753; background: #fff0f3; border-color: #ffced8; }
 QPushButton#stop:hover { background: #ffdee6; }
 QPushButton#fact {

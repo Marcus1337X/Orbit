@@ -12,6 +12,9 @@ from patchright.async_api import BrowserContext, async_playwright
 from .environments import Environment, EnvironmentStore
 
 
+START_TIMEOUT_MS = 60_000
+
+
 def exit_region() -> tuple[str, str]:
     url = "https://ipwho.is/?fields=success,country_code,timezone.id"
     try:
@@ -150,7 +153,6 @@ class Browsers:
         self.store = store
         self.exited = exited
         self.driver = None
-        self.driver_lock = asyncio.Lock()
         self.contexts: dict[int, BrowserContext] = {}
         self.starting: set[int] = set()
         self.stopping: set[int] = set()
@@ -158,23 +160,38 @@ class Browsers:
     async def start(self, env: Environment, *, generate: bool = False) -> dict:
         if env.id in self.contexts or env.id in self.starting:
             raise RuntimeError("该环境已启动或正在启动。")
+        if self.contexts or self.starting or self.stopping:
+            raise RuntimeError("同时只能运行一个环境。")
         self.starting.add(env.id)
         try:
             locale, timezone = await asyncio.to_thread(exit_region)
             profile = self.store.profile(env.id)
             setup_search = await asyncio.to_thread(needs_search_setup, profile)
             rename = await asyncio.to_thread(uses_default_name, profile)
-            async with self.driver_lock:
-                if self.driver is None:
-                    self.driver = await async_playwright().start()
+            if self.driver is None:
+                self.driver = await async_playwright().start()
+            headless = generate or bool(env.headless)
+            # Patchright 1.64 默认等待首个恢复页的 load，慢资源会卡住整个环境。
+            # 显式提供启动参数，只等待首个标签页可用。
             context = await self.driver.chromium.launch_persistent_context(
                 user_data_dir=profile,
                 executable_path=self.kernel,
-                headless=generate or bool(env.headless),
+                headless=headless,
                 no_viewport=True,
                 chromium_sandbox=True,
-                ignore_default_args=["--disable-blink-features=AutomationControlled", "about:blank"],
+                ignore_default_args=True,
                 args=[
+                    f"--user-data-dir={profile.resolve()}",
+                    "--remote-debugging-pipe",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--disable-search-engine-choice-screen",
+                    "--disable-background-networking",
+                    "--disable-background-timer-throttling",
+                    "--disable-backgrounding-occluded-windows",
+                    "--disable-renderer-backgrounding",
+                    "--disable-sync",
+                    *(["--headless", "--hide-scrollbars", "--mute-audio"] if headless else []),
                     "--restore-last-session",
                     f"--lang={locale}",
                     "--use-angle=swiftshader",
@@ -183,13 +200,15 @@ class Browsers:
                     f"--fingerprint-locale={locale}",
                     f"--fingerprint-timezone={timezone}",
                 ],
-                timeout=25_000,
+                timeout=START_TIMEOUT_MS,
             )
             try:
+                page = context.pages[0] if context.pages else await context.wait_for_event(
+                    "page", timeout=START_TIMEOUT_MS,
+                )
                 # 隐藏目标没有窗口缩放比例，从实际标签页读取。
-                pixel_ratio = await context.pages[0].evaluate("window.devicePixelRatio", isolated_context=True)
+                pixel_ratio = await page.evaluate("window.devicePixelRatio", isolated_context=True)
                 if not generate and len(context.pages) == 1:
-                    page = context.pages[0]
                     if page.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page-third-party/"):
                         await page.evaluate("location.replace('https://www.google.com/')")
                 values = await read_fingerprint(context, setup_search, rename)

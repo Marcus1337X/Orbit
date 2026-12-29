@@ -103,13 +103,10 @@ async def tunnel(reader, writer, scheme, auth, connections):
 def test_proxy_browser_exit(kernel, tmp_path, scheme, auth, monkeypatch):
     tls = tls_proxy(tmp_path, monkeypatch) if scheme == "https" else None
 
-    async def run():
-        connections = []
-        async with asyncio.timeout(25), await asyncio.start_server(
-            lambda r, w: tunnel(r, w, scheme, auth, connections), "127.0.0.1", 0, ssl=tls,
-            ssl_shutdown_timeout=2 if tls else None, ssl_handshake_timeout=5 if tls else None,
-        ) as server:
-            port = server.sockets[0].getsockname()[1]
+    connections = []
+
+    async def exercise(port):
+        async with asyncio.timeout(45):
             proxy = Proxy(scheme, "127.0.0.1", port, "orbit" if auth else "", "sample" if auth else "")
             if auth:
                 failed = await asyncio.to_thread(check_exit, replace(proxy, password="wrong"))
@@ -131,4 +128,13 @@ def test_proxy_browser_exit(kernel, tmp_path, scheme, auth, monkeypatch):
             finally:
                 await browsers.close()
 
-    asyncio.run(run())
+    async def run():
+        async with await asyncio.start_server(
+            lambda r, w: tunnel(r, w, scheme, auth, connections), "127.0.0.1", 0, ssl=tls,
+            ssl_shutdown_timeout=2 if tls else None, ssl_handshake_timeout=5 if tls else None,
+        ) as server:
+            await asyncio.to_thread(asyncio.run, exercise(server.sockets[0].getsockname()[1]))
+
+    # Windows 的 Proactor 在客户端重置连接时可能跳过 server._detach()。
+    # 回环代理用 Selector 回收套接字，浏览器线程仍用默认的 Proactor 管理子进程。
+    asyncio.run(run(), loop_factory=asyncio.SelectorEventLoop)

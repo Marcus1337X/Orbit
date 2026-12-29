@@ -11,8 +11,8 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .flows import Flow, FlowStore, NODES, RunEvent, Step, walk
-from .mouse import OPTIONS, mouse_fields, selector
+from .flows import Flow, FlowStore, DEFAULTS, NODES, RunEvent, Step, walk
+from .mouse import selector
 from .window import ART, SIDEBAR_WIDTH, TitleBar, icon, mode_name
 
 
@@ -20,7 +20,7 @@ KEY = Qt.ItemDataRole.UserRole
 COLORS = {"执行中": "#0369a1", "成功": "#087c60", "失败": "#c73753", "跳过": "#8995a4"}
 HELP = {
     "新增流程": "创建空白流程。编辑后自动保存，可换用不同环境运行。",
-    "全局默认": "设置所有流程共用的鼠标参数。单独改过的步骤保留自己的设置。",
+    "全局默认": "设置所有流程共用的操作参数。单独改过的步骤保留自己的设置。",
     "变量": "保存流程中要重复使用的值。用 {{名称}} 引用。",
     "添加步骤": "在流程末尾添加操作。右键已有步骤可在前后插入。",
     "运行": "用所选环境从头运行，完成后自动关闭浏览器。",
@@ -39,7 +39,7 @@ HELP = {
     "验证": "在当前网页查找此元素并高亮，不会点击它。",
     "录制": "在网页上移动鼠标，左键结束并保存轨迹，Esc 取消。",
     "更多设置": "调整移动、点击和间隔。改动只对当前步骤生效。",
-    "恢复默认": "清除本步骤的自定义鼠标设置，重新跟随全局默认值。",
+    "恢复默认": "清除本步骤的自定义操作设置，重新跟随全局默认值。",
 }
 
 
@@ -111,7 +111,7 @@ class FlowView(QWidget):
         super().__init__(objectName="flowView")
         self.main = window
         self.store = FlowStore(window.store)
-        self.defaults = self.store.mouse_defaults()
+        self.defaults = {k: self.store.defaults(k) for k in DEFAULTS}
         self.pick_field = None
         self.preview = None
         self.preview_env = None
@@ -199,6 +199,9 @@ class FlowView(QWidget):
         head.addStretch()
         self.variables = button("变量", "variable", lambda: self.edit_flow("变量"))
         self.preferences = button("全局默认", "settings", self.edit_defaults, compact=True)
+        self.scripts = button("脚本", "code-xml", self.edit_scripts)
+        self.scripts.setToolTip("管理和测试 Python 脚本，返回的内容可供键盘输入。")
+        head.addWidget(self.scripts)
         head.addWidget(self.preferences)
         self.add = button("添加步骤", "plus", self.add_menu)
         head.addWidget(self.variables)
@@ -557,10 +560,10 @@ class FlowView(QWidget):
         self.name_edit.setMaxLength(80)
         form.addRow("名称", self.name_edit)
         fields = {}
-        if step.kind == "mouse":
-            self.mouse_form(form, step.inputs, lambda: changed())
+        if step.kind in DEFAULTS:
+            self.input_form(step.kind, form, step.inputs, lambda: changed())
         for key, param in node.inputs.items():
-            if step.kind == "mouse":
+            if step.kind in DEFAULTS:
                 break
             edit = QLineEdit(step.inputs[key])
             edit.setToolTip("支持 {{变量名}}")
@@ -587,7 +590,7 @@ class FlowView(QWidget):
 
         def validate():
             try:
-                step.parameters(defaults=self.defaults)
+                step.parameters(defaults=self.defaults.get(step.kind))
                 message.clear()
             except ValueError as error:
                 message.setText(str(error))
@@ -609,8 +612,17 @@ class FlowView(QWidget):
         failure.currentIndexChanged.connect(changed)
         validate()
 
-    def mouse_form(self, form, data, changed, global_edit=False):
-        specs = NODES["mouse"].inputs
+    def edit_scripts(self):
+        from .script_view import Scripts
+        dialog = Scripts(self)
+        dialog.exec()
+        dialog.deleteLater()
+        self.show_parameters()
+
+    def input_form(self, kind, form, data, changed, global_edit=False):
+        node = NODES[kind]
+        specs = node.inputs
+        defaults = self.defaults.get(kind, {})
         rows = {}
         editors = {}
         more = button("更多设置", "chevron-right", lambda: refresh())
@@ -618,14 +630,14 @@ class FlowView(QWidget):
         reset = button("恢复默认", "settings", lambda: restore())
 
         def refresh():
-            active = mouse_fields({"action": "左键", "mode": "元素"} | self.defaults | data)
+            active = node.fields(Step.new(kind).inputs | defaults | data)
             expanded = global_edit or more.isChecked()
             for key, group in rows.items():
-                visible = key in active and (key not in OPTIONS or expanded)
+                visible = key in active and (key not in defaults or expanded)
                 for row in group:
                     form.setRowVisible(row, visible)
             if not global_edit:
-                reset.setVisible(expanded and bool(set(data).intersection(OPTIONS)))
+                reset.setVisible(expanded and bool(set(data).intersection(defaults)))
                 more.setIcon(icon("chevron-down" if expanded else "chevron-right"))
 
         def update(key, value):
@@ -634,43 +646,56 @@ class FlowView(QWidget):
             changed()
 
         def restore():
-            for key in OPTIONS:
+            for key in defaults:
                 data.pop(key, None)
                 edit = editors[key]
                 with QSignalBlocker(edit):
                     if isinstance(edit, QComboBox):
-                        edit.setCurrentText(self.defaults[key])
+                        edit.setCurrentText(defaults[key])
                     elif isinstance(edit, QPlainTextEdit):
-                        edit.setPlainText(self.defaults[key])
+                        edit.setPlainText(defaults[key])
                     else:
-                        edit.setText(self.defaults[key])
+                        edit.setText(defaults[key])
             refresh()
             changed()
 
-        if not global_edit:
+        if not global_edit and kind == "mouse":
             self.preview = button("打开环境", "app-window", self.toggle_preview)
             form.addRow(self.preview)
         for key, spec in specs.items():
-            if global_edit and key not in OPTIONS:
+            if global_edit and key not in defaults:
                 continue
-            if key == "path" and not global_edit:
+            if key in ("path", "entry") and not global_edit:
                 form.addRow(more)
                 form.addRow(reset)
-            value = data.get(key, self.defaults.get(key))
-            if spec.choices:
+            value = data.get(key, defaults.get(key))
+            if key == "script":
+                edit = combo()
+                edit.setPlaceholderText("选择脚本")
+                for uid, (name, _) in self.store.scripts().items():
+                    edit.addItem(name, uid)
+                edit.setCurrentIndex(edit.findData(value))
+                edit.currentIndexChanged.connect(lambda _, field=edit: update("script", field.currentData()))
+            elif spec.choices:
                 edit = combo()
                 edit.addItems(spec.choices)
                 edit.setCurrentText(value)
                 edit.currentTextChanged.connect(lambda text, k=key: update(k, text))
-            elif key == "track":
+            elif key in ("track", "text"):
                 edit = QPlainTextEdit()
                 edit.setFixedHeight(80)
                 edit.setPlainText(value)
                 edit.setToolTip("每行填写 X,Y,毫秒。时间从 0 开始递增。移动时长填 0 使用录制时长。")
-                edit.textChanged.connect(lambda field=edit: update("track", field.toPlainText()))
+                if key == "text":
+                    edit.setToolTip("输入内容，保留空格和换行。可使用 {{变量名}}。")
+                edit.textChanged.connect(lambda field=edit, k=key: update(k, field.toPlainText()))
             else:
                 edit = QLineEdit(value)
-                if key.endswith("_ms"):
+                if key == "key":
+                    edit.setToolTip("单键如 Enter，组合键如 Ctrl+a、Shift+Tab。")
+                elif key == "pause_every":
+                    edit.setToolTip("每输入多少个字符停顿一次。填 0 不停顿。")
+                elif key.endswith("_ms"):
                     edit.setToolTip("单位为毫秒。可填固定值或范围，如 100-300。")
                 elif key == "seed":
                     edit.setToolTip("同一步骤使用相同的种子，随机时间就能复现。")
@@ -703,7 +728,15 @@ class FlowView(QWidget):
 
     def edit_defaults(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("鼠标默认设置")
+        menu = QMenu(self)
+        choices = {menu.addAction(NODES[k].title): k for k in DEFAULTS}
+        action = menu.exec(self.preferences.mapToGlobal(self.preferences.rect().bottomLeft()))
+        menu.deleteLater()
+        if action is None:
+            dialog.deleteLater()
+            return
+        kind = choices[action]
+        dialog.setWindowTitle(NODES[kind].title + "默认设置")
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(TitleBar(dialog, "settings"))
@@ -714,23 +747,23 @@ class FlowView(QWidget):
         layout.addWidget(scroll)
         form = QFormLayout(panel)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        values = self.defaults.copy()
-        self.mouse_form(form, values, lambda: None, True)
+        values = self.defaults[kind].copy()
+        self.input_form(kind, form, values, lambda: None, True)
 
         def save():
             try:
-                active = mouse_fields({"action": "左键", "mode": "元素"} | values)
-                for key in active.intersection(OPTIONS):
-                    NODES["mouse"].inputs[key].parse(values[key])
-                self.store.save_mouse_defaults(values)
+                active = NODES[kind].fields(Step.new(kind).inputs | values)
+                for key in active.intersection(values):
+                    NODES[kind].inputs[key].parse(values[key])
+                self.store.save_defaults(kind, values)
             except (ValueError, DatabaseError) as error:
                 QMessageBox.warning(dialog, "保存失败", str(error))
                 return
-            self.defaults = values
+            self.defaults[kind] = values
             dialog.accept()
 
         apply = button("保存", "settings", save, primary=True)
-        apply.setToolTip("将设置应用到所有没有单独修改过的鼠标步骤。")
+        apply.setToolTip("将设置应用到所有没有单独修改过的步骤。")
         layout.addWidget(apply)
         dialog.setFixedSize(360, 530)
         if dialog.exec():
@@ -807,6 +840,7 @@ class FlowView(QWidget):
         can_start = bool(self.steps and idle and not busy and available)
         self.sidebar.setEnabled(not busy)
         self.preferences.setEnabled(not busy)
+        self.scripts.setEnabled(not busy)
         if self.preview:
             self.preview.setText("关闭环境" if env and self.main.state(env) == "running" else "打开环境")
             self.preview.setToolTip(HELP[self.preview.text()])
@@ -837,7 +871,7 @@ class FlowView(QWidget):
         for step, active in plan:
             if active:
                 try:
-                    step.parameters(defaults=self.defaults)
+                    step.parameters(defaults=self.defaults.get(step.kind))
                 except ValueError as error:
                     self.tree.setCurrentItem(self.items[step.id])
                     self.progress(RunEvent("失败", str(error), step.id, step.name))
@@ -855,7 +889,7 @@ class FlowView(QWidget):
         self.progress(RunEvent("启动中", f"{self.flow.name} · {env.name} · {mode_name(env.headless)}"))
         snapshot = deepcopy(self.flow)
         for step, _ in walk(snapshot.steps):
-            step.inputs = step.settings(self.defaults)
+            step.inputs = step.settings(self.defaults.get(step.kind))
         self.main.worker.start_flow(env, snapshot, start, single)
 
     def fold_open(self):

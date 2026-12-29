@@ -1,4 +1,3 @@
-import asyncio
 import re
 from random import Random
 from time import monotonic
@@ -141,7 +140,7 @@ async def move_pointer(run, samples):
     for at, pos in samples:
         remaining = at - (monotonic() - start)
         if remaining > 0:
-            await asyncio.sleep(remaining)
+            await run.delay(remaining * 1000)
         await run.page.mouse.move(*pos)
         run.pointer = pos
 
@@ -170,7 +169,7 @@ async def mouse_action(run, action, mode, move_ms, interval_ms, seed, path, easi
                           path, easing, duration, values.get("track")))
     if initial == "指定" and not drag:
         samples.insert(0, (0, start))
-    if any(not (0 <= x < width and 0 <= y < height) for _, (x, y) in [(0, source), *samples]):
+    if any(not (0 <= x < width and 0 <= y < height) for _, (x, y) in [(0, source), (0, start), *samples]):
         raise ValueError("坐标超出网页视口")
     if drag:
         if initial == "指定":
@@ -192,13 +191,21 @@ async def mouse_action(run, action, mode, move_ms, interval_ms, seed, path, easi
             try:
                 await mouse.down(button=button, click_count=count)
                 if hold:
-                    await asyncio.sleep(hold / 1000)
+                    await run.delay(hold)
                 if drag:
                     if element:
                         await element_point(page, values["target"], end)
                     await move_pointer(run, samples)
                     # HTML5 拖放要求目标收到 dragover 后才能释放。
                     await mouse.move(*end)
+                    if element:
+                        try:
+                            await element_point(page, values["target"], end)
+                        except Exception:
+                            await page.keyboard.press("Escape")
+                            await mouse.move(*source)
+                            run.pointer = source
+                            raise
             finally:
                 await mouse.up(button=button, click_count=count)
     if interval:

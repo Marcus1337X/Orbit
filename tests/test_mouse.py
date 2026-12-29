@@ -13,12 +13,12 @@ from orbit.window import MainWindow
 
 def test_motion_defaults(tmp_path):
     store = FlowStore(EnvironmentStore(tmp_path))
-    values = store.mouse_defaults()
+    values = store.defaults("mouse")
     values["move_ms"] = "10-20"
-    store.save_mouse_defaults(values)
+    store.save_defaults("mouse", values)
     step = Step.new("mouse")
     step.inputs.update(mode="坐标", action="移动")
-    assert step.parameters(defaults=store.mouse_defaults())["move_ms"] == (10, 20)
+    assert step.parameters(defaults=store.defaults("mouse"))["move_ms"] == (10, 20)
     step.inputs["move_ms"] = "40"
     assert step.parameters(defaults=values)["move_ms"] == (40, 40)
     step.inputs["move_ms"] = "50-20"

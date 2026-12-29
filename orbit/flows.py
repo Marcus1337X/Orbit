@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .environments import EnvironmentStore
+from .keyboard import KEY_OPTIONS, key_action, key_fields, required
 from .mouse import (
     ACTIONS, EASING, LOCATIONS, OPTIONS, PATHS, coordinate, distance,
     mouse_action, mouse_fields, selector, timing, trajectory,
@@ -87,10 +88,25 @@ NODES = {
         "interval_ms": Parameter("操作间隔", "0", timing),
         "seed": Parameter("随机种子", "1", coordinate),
     }, mouse_action, mouse_fields),
+    "keyboard": Node("键盘操作", "keyboard", {
+        "action": Parameter("操作", "输入文本", str, ("输入文本", "按键")),
+        "key": Parameter("按键", "Enter", required),
+        "text": Parameter("文本", "", required),
+        "script": Parameter("脚本", "", required),
+        "source": Parameter("来源", "固定文本", str, ("固定文本", "脚本输出")),
+        "entry": Parameter("输入方式", "一次性", str, ("一次性", "逐字符")),
+        "clear": Parameter("先清空", "否", str, ("否", "是")),
+        "char_ms": Parameter("字符间隔", "50", timing),
+        "key_ms": Parameter("按住毫秒", "0", timing),
+        "pause_every": Parameter("每隔几字", "0", coordinate),
+        "pause_ms": Parameter("停顿毫秒", "0", timing),
+        "seed": Parameter("随机种子", "1", coordinate),
+    }, key_action, key_fields),
 }
 
 REFERENCE = re.compile(r"\{\{(\w+)\}\}")
-MOUSE_DEFAULTS = {key: NODES["mouse"].inputs[key].default for key in OPTIONS}
+DEFAULTS = {kind: {key: NODES[kind].inputs[key].default for key in keys}
+            for kind, keys in (("mouse", OPTIONS), ("keyboard", KEY_OPTIONS))}
 
 
 @dataclass
@@ -110,7 +126,7 @@ class Step:
     def new(cls, kind):
         node = NODES[kind]
         return cls(kind, node.title, {k: p.default for k, p in node.inputs.items()
-                                     if kind != "mouse" or k not in OPTIONS})
+                                     if k not in DEFAULTS.get(kind, {})})
 
     @classmethod
     def load(cls, data):
@@ -123,8 +139,8 @@ class Step:
         return copy
 
     def settings(self, defaults=None):
-        if self.kind == "mouse":
-            return MOUSE_DEFAULTS | (defaults or {}) | self.inputs
+        if self.kind in DEFAULTS:
+            return DEFAULTS[self.kind] | (defaults or {}) | self.inputs
         return self.inputs
 
     def parameters(self, variables=None, defaults=None):
@@ -137,7 +153,7 @@ class Step:
         for key, spec in node.inputs.items():
             if key not in active:
                 continue
-            raw = inputs[key].strip()
+            raw = inputs[key] if key == "text" else inputs[key].strip()
             if spec.choices and raw not in spec.choices:
                 raise ValueError(f"{spec.label}选项无效")
             if "{{" in raw or "}}" in raw:
@@ -181,15 +197,30 @@ class FlowStore:
             db.execute("CREATE TABLE IF NOT EXISTS flows (id INTEGER PRIMARY KEY, document TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS flow_defaults (kind TEXT PRIMARY KEY, settings TEXT NOT NULL)")
 
-    def mouse_defaults(self):
-        with self.connect() as db:
-            row = db.execute("SELECT settings FROM flow_defaults WHERE kind='mouse'").fetchone()
-            return json.loads(row[0]) if row else MOUSE_DEFAULTS.copy()
+            db.execute("CREATE TABLE IF NOT EXISTS scripts (id TEXT PRIMARY KEY, name TEXT UNIQUE, code TEXT)")
 
-    def save_mouse_defaults(self, settings):
+    def defaults(self, kind):
         with self.connect() as db:
-            db.execute("INSERT OR REPLACE INTO flow_defaults VALUES ('mouse', ?)",
-                       (json.dumps(settings, ensure_ascii=False),))
+            row = db.execute("SELECT settings FROM flow_defaults WHERE kind=?", (kind,)).fetchone()
+            return json.loads(row[0]) if row else DEFAULTS[kind].copy()
+
+    def save_defaults(self, kind, settings):
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO flow_defaults VALUES (?, ?)",
+                       (kind, json.dumps(settings, ensure_ascii=False)))
+
+    def scripts(self):
+        with self.connect() as db:
+            return {key: (name, code) for key, name, code in db.execute("SELECT id,name,code FROM scripts")}
+
+    def save_script(self, key, name, code):
+        with self.connect() as db:
+            db.execute("INSERT INTO scripts VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                       "name=excluded.name, code=excluded.code", (key, name, code))
+
+    def delete_script(self, key):
+        with self.connect() as db:
+            db.execute("DELETE FROM scripts WHERE id=?", (key,))
 
     def list(self):
         with self.connect() as db:
@@ -237,6 +268,7 @@ class FlowRun:
         self.current = None
         self.page = None
         self.pointer = (0, 0)
+        self.scripts = {}
         self.stop_reason = ""
         self.task = None
 
@@ -277,6 +309,9 @@ class FlowRun:
             except TimeoutError:
                 return
             remaining -= monotonic() - start
+
+    def debug(self, message):
+        self.emit(RunEvent("调试", message))
 
     def report(self, step, state, message=""):
         self.emit(RunEvent(state, message, step.id, step.name))

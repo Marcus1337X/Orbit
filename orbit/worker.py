@@ -5,7 +5,7 @@ from PySide6.QtCore import QThread, Signal
 
 from .browser import Browsers
 from .environments import Environment, EnvironmentStore
-from .flows import FlowRun, RunEvent
+from .flows import FlowRun, FlowStore, RunEvent
 from .picker import inspect_element, record_motion, verify_element
 
 
@@ -134,6 +134,7 @@ class BrowserWorker(QThread):
             if run.stop_reason:
                 raise asyncio.CancelledError
             context = self.browsers.contexts[env.id]
+            run.scripts = {k: code for k, (_, code) in FlowStore(self.store).scripts().items()}
             result = await run.execute(context.pages[0])
         except asyncio.CancelledError:
             result = run.stop_reason or "已停止"

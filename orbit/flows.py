@@ -9,6 +9,7 @@ from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .branches import COMPARE, TESTS, branch_fields, condition, loop, loop_control, loop_fields
 from .data_nodes import READ_TYPES, WAIT_TYPES, read_data, read_fields, wait_fields, wait_for
 from .environments import EnvironmentStore
 from .keyboard import KEY_OPTIONS, key_action, key_fields, required
@@ -70,6 +71,21 @@ NODES = {
         "selector": Parameter("定位规则", "", selector),
         "attribute": Parameter("属性名称", "", required),
     }, read_data, read_fields),
+    "if": Node("条件判断", "git-branch", {
+        "test": Parameter("条件", "元素存在", str, TESTS),
+        "selector": Parameter("定位规则", "", selector),
+        "left": Parameter("变量值", "", required),
+        "op": Parameter("比较", "等于", str, tuple(COMPARE)),
+        "right": Parameter("比较值", "", str),
+    }, condition, branch_fields),
+    "loop": Node("循环", "repeat", {
+        "mode": Parameter("方式", "指定次数", str, ("指定次数", "遍历列表")),
+        "count": Parameter("次数", "2", coordinate),
+        "items": Parameter("列表", "", required),
+    }, loop, loop_fields),
+    "control": Node("循环控制", "step-forward", {
+        "action": Parameter("操作", "跳出循环", str, ("跳出循环", "跳过本次")),
+    }, loop_control),
     "mouse": Node("鼠标操作", "mouse-pointer-2", {
         "action": Parameter("操作", "左键", str, ACTIONS),
         "mode": Parameter("定位", "元素", str, LOCATIONS),
@@ -127,6 +143,7 @@ class Step:
     output: str = ""
     timeout: int = 30000
     on_error: str = "stop"
+    otherwise: bool = False
     children: list["Step"] = field(default_factory=list)
 
     @classmethod
@@ -197,7 +214,9 @@ class Flow:
     def plan(self, start=None):
         steps = list(walk(self.steps))
         index = 0 if start is None else next(i for i, (s, _) in enumerate(steps) if s.id == start)
-        return [(s, active and i >= index) for i, (s, active) in enumerate(steps)]
+        parents = {s.id for s, _ in steps[:index] if s.kind in ("if", "loop")
+                   and any(child.id == start for child, _ in walk(s.children))}
+        return [(s, active and (i >= index or s.id in parents)) for i, (s, active) in enumerate(steps)]
 
 
 class FlowStore:
@@ -330,39 +349,88 @@ class FlowRun:
         self.page = page
         self.task = asyncio.current_task()
         self.emit(RunEvent("运行中"))
-        failed = False
-        previous = False
-        remaining = sum(active for _, active in self.plan)
-        for step, active in self.plan:
-            if not active:
-                self.report(step, "跳过")
+        self.active = {s.id for s, active in self.plan if active}
+        self.failed = self.previous = False
+        self.iterations = self.depth = 0
+        status = await self.sequence(self.flow.steps)
+        if status == "停止":
+            return "失败"
+        return "部分失败" if self.failed else "完成"
+
+    def skip(self, steps):
+        for step, _ in walk(steps):
+            self.report(step, "跳过")
+
+    async def sequence(self, steps, branch=None):
+        control = None
+        for step in steps:
+            if control or (branch is not None and step.otherwise == branch):
+                self.skip([step])
                 continue
+            if step.id not in self.active:
+                self.report(step, "跳过")
+                control = await self.sequence(step.children)
+                if control == "停止":
+                    return control
+                continue
+            if self.single and self.previous and self.gate.is_set():
+                self.pause()
             await self.gate.wait()
-            if previous and self.flow.interval:
+            if self.previous and self.flow.interval:
                 await self.delay(self.flow.interval)
             await self.gate.wait()
             self.current = step
+            self.previous = True
             self.report(step, "执行中")
             started = monotonic()
             try:
                 params = step.parameters(self.variables)
                 async with asyncio.timeout(step.timeout / 1000) as self.deadline:
                     value = await NODES[step.kind].execute(self, **params)
+                output = len(value) if step.kind == "loop" else value
                 if step.output:
-                    self.variables[step.output] = value
+                    self.variables[step.output] = output
                 elapsed = round((monotonic() - started) * 1000)
-                self.report(step, "成功", f"{elapsed} ms · {value}")
+                self.report(step, "成功", f"{elapsed} ms · {str(output)[:500]}")
             except Exception as error:
-                failed = True
+                self.failed = True
                 reason = f"超时（{step.timeout} ms）" if isinstance(error, TimeoutError) else str(error)
                 self.report(step, "失败", reason)
                 if step.on_error == "stop":
-                    return "失败"
+                    return "停止"
+                self.skip(step.children)
+                self.current = None
+                continue
             finally:
                 self.deadline = None
             self.current = None
-            previous = True
-            remaining -= 1
-            if self.single and remaining and self.gate.is_set():
-                self.pause()
-        return "部分失败" if failed else "完成"
+            if step.kind == "control":
+                control = value
+            elif step.kind == "loop":
+                control = await self.repeat(step.children, value)
+            else:
+                control = await self.sequence(step.children, value if step.kind == "if" else None)
+            if control == "停止":
+                return control
+        return control
+
+    async def repeat(self, children, values):
+        keys = ("循环序号", "循环项")
+        saved = {k: self.variables[k] for k in keys if k in self.variables}
+        self.depth += 1
+        try:
+            if not values:
+                self.skip(children)
+            for index, item in enumerate(values, 1):
+                self.variables.update(循环序号=index, 循环项=item)
+                await asyncio.sleep(0)
+                result = await self.sequence(children)
+                if result == "停止":
+                    return result
+                if result == "跳出循环":
+                    break
+        finally:
+            self.depth -= 1
+            for key in keys:
+                self.variables.pop(key, None)
+            self.variables.update(saved)

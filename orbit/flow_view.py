@@ -442,7 +442,10 @@ class FlowView(QWidget):
         with QSignalBlocker(self.tree):
             for index, (step, active) in enumerate(walk(self.flow.steps), 1):
                 item = self.items[step.id]
-                item.setText(0, f"{index:02d}    {step.name or NODES[step.kind].title}")
+                prefix = ""
+                if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
+                    prefix = "不成立 · " if step.otherwise else "成立 · "
+                item.setText(0, f"{index:02d}    {prefix}{step.name or NODES[step.kind].title}")
                 item.setToolTip(0, step.note or NODES[step.kind].title)
                 item.setForeground(0, QBrush(QColor("#263444" if active else "#929dab")))
                 self.set_status(item, "等待中" if active else "跳过")
@@ -482,10 +485,12 @@ class FlowView(QWidget):
         current = self.current_step()
         if position == "append" or not current:
             self.flow.steps.append(step)
-        elif position == "child":
+        elif position in ("child", "else"):
+            step.otherwise = position == "else"
             current.children.append(step)
         else:
             group = self.siblings()
+            step.otherwise = current.otherwise
             group.insert(group.index(current) + int(position == "after"), step)
         self.commit()
         self.render(step.id)
@@ -532,7 +537,18 @@ class FlowView(QWidget):
         start.setEnabled(self.run_button.isEnabled())
         start.triggered.connect(lambda: self.start(step.id))
         menu.addSeparator()
-        for label, pos in (("向前插入", "before"), ("向后插入", "after"), ("添加子步骤", "child")):
+        if step.kind == "if":
+            self.node_actions(menu.addMenu("条件成立"), "child")
+            self.node_actions(menu.addMenu("条件不成立"), "else")
+        elif step.kind != "control":
+            self.node_actions(menu.addMenu("添加子步骤"), "child")
+        if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
+            def switch_branch():
+                step.otherwise = not step.otherwise
+                self.renumber()
+                self.commit()
+            menu.addAction("改为成立" if step.otherwise else "改为不成立", switch_branch)
+        for label, pos in (("向前插入", "before"), ("向后插入", "after")):
             self.node_actions(menu.addMenu(label), pos)
         menu.addAction("复制", self.duplicate_step)
         menu.addAction("禁用" if step.enabled else "启用",
@@ -608,6 +624,11 @@ class FlowView(QWidget):
                 break
             if enabled and step.output:
                 names[step.output] = None
+        parent = self.tree.currentItem().parent()
+        while parent:
+            if self.steps[parent.data(0, KEY)].kind == "loop":
+                names.update({"循环序号": None, "循环项": None})
+            parent = parent.parent()
         return names
 
     def add_variable_menu(self, field):
@@ -717,6 +738,12 @@ class FlowView(QWidget):
                     edit.setToolTip("单位为毫秒。可填固定值或范围，如 100-300。")
                 elif key == "seed":
                     edit.setToolTip("同一步骤使用相同的种子，随机时间就能复现。")
+                elif key == "items":
+                    edit.setToolTip("选择列表变量，或填写列表，例如 [1,2,3]。")
+                elif key in ("left", "right"):
+                    edit.setToolTip("选择变量，也可直接填写比较的内容。")
+                elif key == "count":
+                    edit.setToolTip("输入循环次数。单次流程最多累计 10000 次。")
                 elif key == "period":
                     edit.setToolTip("填写最短和最长毫秒数，例如 500-1500。")
                 elif key == "duration":

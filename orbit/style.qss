@@ -10,12 +10,6 @@ QPushButton#minimize:hover, QPushButton#maximize:hover { background: #e8ebef; }
 QPushButton#minimize:pressed, QPushButton#maximize:pressed { background: #cbd1d8; }
 QPushButton#closeWindow:hover { background: #ffd4db; }
 QPushButton#closeWindow:pressed { background: #ffadb9; }
-QPushButton#deleteEnvironment {
-    background: transparent; border: none; border-radius: 4px;
-    min-height: 0; padding: 0;
-}
-QPushButton#deleteEnvironment:hover { background: #ffd4db; }
-QPushButton#deleteEnvironment:pressed { background: #ffadb9; }
 QLabel#listTitle, QLabel#count, QLabel#flag { color: #596574; font-size: 14px; }
 QLabel#count { background: #e8ebef; border-radius: 9px; padding: 1px 4px; }
 QLabel#rowName { color: #1f2937; font-size: 15px; }

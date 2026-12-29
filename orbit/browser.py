@@ -50,6 +50,15 @@ PROBE_SCRIPT = """() => {
 }"""
 
 
+def uses_default_name(profile: Path) -> bool:
+    state = profile / "Local State"
+    if not state.is_file():
+        return True
+    data = json.loads(state.read_text(encoding="utf-8"))
+    entry = data.get("profile", {}).get("info_cache", {}).get("Default", {})
+    return entry.get("is_using_default_name", not entry)
+
+
 def needs_search_setup(profile: Path) -> bool:
     preferences = profile / "Default" / "Secure Preferences"
     if not preferences.is_file():
@@ -84,13 +93,16 @@ SETUP_SEARCH = """async () => {
 }"""
 
 
-async def read_fingerprint(context: BrowserContext, setup_search: bool) -> dict:
-    if setup_search:
+async def read_fingerprint(context: BrowserContext, setup_search: bool, rename: bool = False) -> dict:
+    if setup_search or rename:
         page = await context.new_page()
         try:
             async with asyncio.timeout(25):
                 await page.goto("chrome://settings/searchEngines", wait_until="commit")
-                await page.evaluate(SETUP_SEARCH, isolated_context=False)
+                if rename:
+                    await page.evaluate("chrome.send('setProfileName', ['Chromium'])", isolated_context=False)
+                if setup_search:
+                    await page.evaluate(SETUP_SEARCH, isolated_context=False)
         finally:
             await page.close()
 
@@ -151,6 +163,7 @@ class Browsers:
             locale, timezone = await asyncio.to_thread(exit_region)
             profile = self.store.profile(env.id)
             setup_search = await asyncio.to_thread(needs_search_setup, profile)
+            rename = await asyncio.to_thread(uses_default_name, profile)
             async with self.driver_lock:
                 if self.driver is None:
                     self.driver = await async_playwright().start()
@@ -179,7 +192,7 @@ class Browsers:
                     page = context.pages[0]
                     if page.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page-third-party/"):
                         await page.evaluate("location.replace('https://www.google.com/')")
-                values = await read_fingerprint(context, setup_search)
+                values = await read_fingerprint(context, setup_search, rename)
                 values["pixelRatio"] = pixel_ratio
                 values["exitCountry"] = locale.split("-")[1]
                 if not context.browser.is_connected():

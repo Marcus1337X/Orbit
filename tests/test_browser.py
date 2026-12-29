@@ -50,7 +50,7 @@ def test_default_region_follows_exit_on_restart(kernel, tmp_path):
         env = store.list()[0]
         browsers = Browsers(kernel, store, lambda _: None)
         try:
-            for _ in range(2):
+            for expected_name in ("Chromium", "我的资料"):
                 locale, zone = await asyncio.to_thread(exit_region)
                 result = await browsers.start(env)
                 assert (result["language"], result["timezone"]) == (locale, zone)
@@ -64,6 +64,12 @@ def test_default_region_follows_exit_on_restart(kernel, tmp_path):
                 }""", isolated_context=False)
                 assert language.split("-")[0] == locale.split("-")[0]
                 assert provider == "https://www.google.com/search?q=%s"
+                await page.goto("chrome://settings/manageProfile")
+                name = page.get_by_role("textbox").last
+                await name.wait_for()
+                assert await name.input_value() == expected_name
+                if expected_name == "Chromium":
+                    await page.evaluate("chrome.send('setProfileName', ['我的资料'])", isolated_context=False)
                 await browsers.stop(env.id)
                 assert not needs_search_setup(store.profile(env.id))
         finally:

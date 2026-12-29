@@ -335,33 +335,6 @@ class DetailTable(QTableWidget):
             self.window().statusBar().showMessage("已复制", 1800)
 
 
-class EnvironmentRow(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
-        self.remove = QPushButton(self, objectName="deleteEnvironment")
-        self.remove.setAccessibleName("删除环境")
-        self.remove.setIcon(icon("x", "#526071"))
-        self.remove.setIconSize(QSize(14, 14))
-        self.remove.setFixedSize(18, 18)
-        self.remove.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.remove.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.remove.hide()
-
-    def event(self, event):
-        if event.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverMove):
-            pos = event.position()
-            near_corner = pos.x() >= self.width() - 38 and pos.y() < 26
-            self.remove.setVisible(near_corner and self.remove.isEnabled())
-        elif event.type() == QEvent.Type.HoverLeave:
-            self.remove.hide()
-        return super().event(event)
-
-    def resizeEvent(self, event):
-        self.remove.move(self.width() - self.remove.width() - 1, 0)
-        super().resizeEvent(event)
-
-
 class MainWindow(QMainWindow):
     NORMAL_SIZE = QSize(960, 680)
 
@@ -526,8 +499,7 @@ class MainWindow(QMainWindow):
         item.setToolTip(f"{env.number}  {env.name} · {STATUSES[state]}")
         row = self.env_list.itemWidget(item)
         if row is None:
-            row = EnvironmentRow()
-            row.remove.clicked.connect(lambda: self.confirm_delete(env))
+            row = QWidget()
             line = QHBoxLayout(row)
             line.setContentsMargins(16, 0, 16, 0)
             line.setSpacing(10)
@@ -543,11 +515,8 @@ class MainWindow(QMainWindow):
             flag.setFixedWidth(24)
             flag.setAlignment(Qt.AlignmentFlag.AlignCenter)
             line.addWidget(flag)
-            row.remove.raise_()
+            row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.env_list.setItemWidget(item, row)
-        row.remove.setEnabled(state in ("stopped", "exited"))
-        if not row.remove.isEnabled():
-            row.remove.hide()
         row.findChild(QLabel, "dot").setPixmap(icon("circle", color).pixmap(10))
         code = self.observed.get(env.id, {}).get("exitCountry")
         flag = row.findChild(QLabel, "flag")
@@ -660,9 +629,7 @@ class MainWindow(QMainWindow):
                     self.operation_failed(env.id, "edit", str(error))
 
     def delete_environment(self) -> None:
-        self.confirm_delete(self.current())
-
-    def confirm_delete(self, env: Environment | None) -> None:
+        env = self.current()
         if env and self.state(env) in ("stopped", "exited"):
             box = QMessageBox(
                 QMessageBox.Icon.Question, "删除环境",

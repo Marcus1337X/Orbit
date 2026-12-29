@@ -1,8 +1,7 @@
 import sqlite3
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, QTimer, Qt
-from PySide6.QtGui import QHoverEvent
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from orbit.environments import EnvironmentStore
@@ -45,41 +44,6 @@ def test_store_crud_preserves_configuration_and_numbering(tmp_path):
     store.delete(first_id)
     assert store.list() == [second]
     assert store.create("第三个", True) > second_id
-
-
-def test_hover_delete_targets_unselected_environment(qtbot, kernel, tmp_path):
-    store = EnvironmentStore(tmp_path)
-    first = store.create("环境 01", False)
-    second = store.create("环境 02", True)
-    window = MainWindow(kernel, store)
-    qtbot.addWidget(window)
-    window.show()
-    try:
-        row = window.env_list.itemWidget(window.env_list.item(1))
-        corner = QPointF(row.width() - 10, 9)
-
-        def hover(point):
-            event = QHoverEvent(QEvent.Type.HoverMove, point, row.mapToGlobal(point), QPointF())
-            QApplication.sendEvent(row, event)
-
-        hover(corner)
-        assert row.remove.isVisible()
-        hover(QPointF(row.rect().center()))
-        assert row.remove.isHidden()
-        window.browser_changed(second, "running", None)
-        hover(corner)
-        assert row.remove.isHidden()
-        window.browser_changed(second, "stopped", None)
-        hover(corner)
-        assert row.remove.isVisible()
-        QTimer.singleShot(0, lambda: QApplication.activeModalWidget().button(QMessageBox.StandardButton.Yes).click())
-        qtbot.mouseClick(row.remove, Qt.MouseButton.LeftButton)
-        qtbot.waitUntil(lambda: window.env_list.count() == 1)
-        assert window.current().id == first
-        assert [env.id for env in store.list()] == [first]
-    finally:
-        window.close()
-        qtbot.waitUntil(lambda: not window.worker.isRunning())
 
 
 def test_maximize_and_restore(qtbot, kernel, tmp_path):

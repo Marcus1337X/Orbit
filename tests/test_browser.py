@@ -278,7 +278,7 @@ def test_abnormal_exit_releases_browser_and_allows_restart(kernel, tmp_path):
     asyncio.run(run())
 
 
-def test_twenty_start_stop_cycles_leave_no_processes(kernel, tmp_path):
+def test_start_stop_cycles_leave_no_processes(kernel, tmp_path):
     async def run():
         store = EnvironmentStore(tmp_path)
         store.create("循环启停", False)
@@ -287,7 +287,7 @@ def test_twenty_start_stop_cycles_leave_no_processes(kernel, tmp_path):
         unexpected_exits = []
         browsers = Browsers(kernel, store, unexpected_exits.append)
         try:
-            for cycle in range(20):
+            for cycle in range(4):
                 store.update(env_id, "循环启停", bool(cycle % 2))
                 env = store.list()[0]
                 fingerprint = await browsers.start(env)

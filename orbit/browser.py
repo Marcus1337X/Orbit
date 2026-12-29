@@ -75,13 +75,11 @@ def needs_search_setup(profile: Path) -> bool:
 SETUP_SEARCH = """async () => {
     const {SearchEnginesBrowserProxyImpl, ChoiceMadeLocation} = await import('chrome://settings/settings.js');
     const settings = SearchEnginesBrowserProxyImpl.getInstance();
-    const list = async (step) => {
-        const timeout = AbortSignal.timeout(6000);
-        const failed = new Promise((_, reject) =>
-            timeout.addEventListener('abort', () => reject(new Error(step + '超时')), {once: true}));
-        return Object.values(await Promise.race([settings.getSearchEnginesList(), failed])).flat();
-    };
-    const engines = await list('读取搜索引擎');
+    const {addWebUiListener} = await import('chrome://resources/js/cr.js');
+    const list = async () => Object.values(await settings.getSearchEnginesList()).flat();
+    // 服务尚未就绪时，内核只发送更新事件，不会回复首次列表请求。
+    const ready = new Promise(resolve => addWebUiListener('search-engines-changed', resolve));
+    const engines = await Promise.race([list(), ready.then(list)]);
     const current = engines.find(engine => engine.default);
     if (current && current.keyword !== 'nosearch') return;
 
@@ -91,11 +89,11 @@ SETUP_SEARCH = """async () => {
         const keyword = engines.some(engine => engine.keyword === 'google.com') ? 'google.com/search' : 'google.com';
         settings.searchEngineEditStarted(null);
         settings.searchEngineEditCompleted('Google', keyword, url, '');
-        google = (await list('添加 Google')).find(engine => engine.url === url);
+        google = (await list()).find(engine => engine.url === url);
     }
     if (!google) throw new Error('添加 Google 搜索失败');
     settings.setDefaultSearchEngine(google.id, ChoiceMadeLocation.SEARCH_ENGINE_SETTINGS, null);
-    if (!(await list('设置默认搜索引擎')).some(engine => engine.id === google.id && engine.default)) {
+    if (!(await list()).some(engine => engine.id === google.id && engine.default)) {
         throw new Error('设置默认搜索引擎失败');
     }
 }"""

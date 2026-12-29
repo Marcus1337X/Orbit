@@ -92,7 +92,17 @@ class TitleBar(QFrame):
         if main:
             self.add_button(bar, "minimize", "最小化", "minus", window.showMinimized)
             self.maximize = self.add_button(bar, "maximize", "最大化", "square", window.toggle_maximize)
-        self.add_button(bar, "closeWindow", "关闭", "x", window.close)
+        close = self.add_button(bar, "closeWindow", "关闭", "x", window.close)
+        close.installEventFilter(self)
+
+    def eventFilter(self, button, event):
+        if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            active = event.type() == QEvent.Type.Enter
+            button.setIcon(icon("x", "#ffffff" if active else "#475569"))
+            button.setProperty("highlighted", active)
+            button.style().polish(button)
+            button.update()
+        return super().eventFilter(button, event)
 
     def add_button(self, bar, name, title, glyph, action):
         button = QPushButton(objectName=name)
@@ -197,17 +207,13 @@ class ProxyDialog(QDialog):
         form.setContentsMargins(22, 16, 22, 20)
         form.setSpacing(7)
         form.addWidget(QLabel("代理信息", objectName="fieldLabel"))
-        source = QHBoxLayout()
-        form.addLayout(source)
         self.raw = QLineEdit()
-        self.raw.setEchoMode(QLineEdit.EchoMode.Password)
-        source.addWidget(self.raw, 1)
-        action = QPushButton("导入")
+        form.addWidget(self.raw)
+        action = QPushButton("粘贴")
         action.setIcon(icon("copy"))
-        action.setFixedHeight(self.raw.sizeHint().height())
         action.setAutoDefault(False)
         action.clicked.connect(lambda: self.raw.setText(QApplication.clipboard().text().strip()))
-        source.addWidget(action)
+        form.addWidget(action)
         form.addWidget(QLabel("代理协议", objectName="fieldLabel"))
         self.protocol = QComboBox()
         arrow = (ART / "lucide" / "chevron-down.svg").as_posix()
@@ -217,7 +223,6 @@ class ProxyDialog(QDialog):
             self.protocol.addItem(scheme.upper(), scheme)
         form.addWidget(self.protocol)
         self.host, self.port, self.username, self.password = (QLineEdit() for _ in range(4))
-        self.password.setEchoMode(QLineEdit.EchoMode.Password)
         for title, edit in (("地址", self.host), ("端口", self.port),
                             ("账号（可选）", self.username), ("密码（可选）", self.password)):
             form.addWidget(QLabel(title, objectName="fieldLabel"))
@@ -255,8 +260,7 @@ class ProxyDialog(QDialog):
             try:
                 if self.raw.text():
                     proxy = Proxy.parse(self.raw.text(), self.protocol.currentData())
-                    if verb == "保存":
-                        self.fill(proxy)
+                    self.fill(proxy)
                 else:
                     proxy = Proxy(self.protocol.currentData(), self.host.text(), int(self.port.text()),
                                   self.username.text(), self.password.text())

@@ -43,7 +43,7 @@ def test_invalid_proxy(text):
         Proxy.parse(text)
 
 
-def test_private_config_and_reset(tmp_path, monkeypatch):
+def test_plaintext_config_and_reset(tmp_path, monkeypatch):
     store = EnvironmentStore(tmp_path)
     key = store.create("A", False)
     other = store.create("B", True)
@@ -54,7 +54,9 @@ def test_private_config_and_reset(tmp_path, monkeypatch):
     store.save_proxy(key, proxy, info)
     store = EnvironmentStore(tmp_path)
     assert store.proxy(key) == proxy and store.proxy(other) is None
-    assert b"private-value" not in store.database.read_bytes()
+    with store.connect() as db:
+        config = db.execute("SELECT config FROM proxies WHERE env_id = ?", (key,)).fetchone()[0]
+    assert isinstance(config, str) and json.loads(config)["password"] == proxy.password
     assert store.pending_regions()[key]["timezone"] == "Asia/Tokyo"
     assert store.fingerprints()[key]["region"] == "US"
     with pytest.raises(ValueError):
@@ -86,8 +88,10 @@ def test_proxy_dialog(qtbot, monkeypatch):
     dialog.show()
     assert dialog.protocol.currentText() == "SOCKS5"
     QApplication.clipboard().setText("https://u:p@localhost:1080")
-    next(b for b in dialog.findChildren(QPushButton) if b.text() == "导入").click()
-    assert dialog.raw.text() == "https://u:p@localhost:1080"
+    paste = next(b for b in dialog.findChildren(QPushButton) if b.text() == "粘贴")
+    assert paste.y() > dialog.raw.geometry().bottom()
+    paste.click()
+    assert dialog.raw.displayText() == "https://u:p@localhost:1080"
     assert dialog.protocol.currentText() == "SOCKS5" and not dialog.host.text()
     labels = []
 
@@ -101,9 +105,12 @@ def test_proxy_dialog(qtbot, monkeypatch):
 
     QTimer.singleShot(10, dismiss)
     dialog.begin("测试")
+    assert dialog.protocol.currentText() == "HTTPS" and dialog.host.text() == "localhost"
+    assert dialog.port.text() == "1080" and dialog.password.displayText() == "p"
+    assert not dialog.raw.text()
     qtbot.waitUntil(lambda: bool(labels))
     assert {result.status, result.ip, result.location, "15 ms"} <= set(labels)
-    assert not dialog.host.text() and dialog.raw.text()
+    assert not saved
     dialog.begin("保存")
     assert dialog.protocol.currentText() == "HTTPS" and dialog.host.text() == "localhost"
     assert dialog.port.text() == "1080" and dialog.password.text() == "p"

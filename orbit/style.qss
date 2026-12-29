@@ -8,8 +8,8 @@ QPushButton#minimize, QPushButton#maximize, QPushButton#closeWindow {
 }
 QPushButton#minimize:hover, QPushButton#maximize:hover { background: #e8ebef; }
 QPushButton#minimize:pressed, QPushButton#maximize:pressed { background: #cbd1d8; }
-QPushButton#closeWindow:hover { background: #ffd4db; }
-QPushButton#closeWindow:pressed { background: #ffadb9; }
+QPushButton#closeWindow[highlighted="true"] { background: #e81123; }
+QPushButton#closeWindow:pressed { background: #b50d1b; }
 QLabel#listTitle, QLabel#count, QLabel#flag { color: #596574; font-size: 14px; }
 QLabel#count { background: #e8ebef; border-radius: 9px; padding: 1px 4px; }
 QLabel#rowName { color: #1f2937; font-size: 15px; }

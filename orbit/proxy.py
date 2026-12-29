@@ -11,7 +11,7 @@ from langcodes import Language
 
 
 REGION_URL = "https://ipwho.is/?fields=success,ip,country,country_code,region,timezone.id"
-PROTOCOLS = ("http", "https", "socks5")
+PROTOCOLS = ("socks5", "http", "https")
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,7 @@ class Proxy:
         return f"{self.scheme}://{address}:{self.port}"
 
     @classmethod
-    def parse(cls, text: str, default="http"):
+    def parse(cls, text: str, default=PROTOCOLS[0]):
         text = text.strip()
         scheme, sep, address = text.partition("://")
         if not sep:

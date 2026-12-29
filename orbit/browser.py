@@ -49,7 +49,7 @@ async def configure_http_auth(context: BrowserContext, proxy: Proxy) -> None:
         worker = await context.wait_for_event("serviceworker", predicate=matches, timeout=10_000)
     await worker.evaluate("proxy => chrome.storage.session.set({proxy})", {
         "host": proxy.host, "port": proxy.port, "username": proxy.username, "password": proxy.password,
-    })
+    }, isolated_context=False)
 
 
 PROBE_SCRIPT = """() => {

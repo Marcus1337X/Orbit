@@ -57,11 +57,13 @@ QTableWidget {
     selection-background-color: #eef0f3; selection-color: #263444; padding: 0;
 }
 QTableWidget::item { padding: 0; }
-QLineEdit {
+QLineEdit, QComboBox {
     border: 1px solid #e2e5e9; border-radius: 8px; background: #f8fafb;
     min-height: 32px; padding: 4px 9px; selection-background-color: #dce1e7; selection-color: #263444;
 }
-QLineEdit:focus { border-color: #8190a1; background: #f8fafb; }
+QLineEdit:focus, QComboBox:focus { border-color: #8190a1; background: #f8fafb; }
+QComboBox::drop-down { border: none; width: 32px; }
+QComboBox QAbstractItemView { background: white; border: 1px solid #dde2e8; selection-background-color: #e9eef4; selection-color: #263444; }
 QMenu { background: white; border: 1px solid #e2e5e9; padding: 5px; }
 QMenu::item { padding: 6px 22px; border-radius: 5px; }
 QMenu::item:selected { background: #475569; color: white; }

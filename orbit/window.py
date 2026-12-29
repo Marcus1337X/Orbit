@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QDialog, QDialogButtonBox,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox,
     QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
@@ -204,20 +204,18 @@ class ProxyDialog(QDialog):
         source.addWidget(self.raw, 1)
         action = QPushButton("导入")
         action.setIcon(icon("copy"))
+        action.setFixedHeight(self.raw.sizeHint().height())
         action.setAutoDefault(False)
         action.clicked.connect(self.import_proxy)
         source.addWidget(action)
-        protocols = QHBoxLayout()
-        form.addLayout(protocols)
-        self.protocols = {}
+        form.addWidget(QLabel("代理协议", objectName="fieldLabel"))
+        self.protocol = QComboBox()
+        arrow = (ART / "lucide" / "chevron-down.svg").as_posix()
+        self.protocol.setStyleSheet(f'QComboBox::down-arrow {{image: url("{arrow}"); width: 16px; height: 16px;}}')
+        self.protocol.setAccessibleName("代理协议")
         for scheme in PROTOCOLS:
-            button = QPushButton(scheme.upper(), objectName="mode")
-            button.setAutoDefault(False)
-            button.setCheckable(True)
-            button.setAutoExclusive(True)
-            protocols.addWidget(button)
-            self.protocols[scheme] = button
-        self.protocols["http"].setChecked(True)
+            self.protocol.addItem(scheme.upper(), scheme)
+        form.addWidget(self.protocol)
         self.host, self.port, self.username, self.password = (QLineEdit() for _ in range(4))
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         for title, edit in (("地址", self.host), ("端口", self.port),
@@ -237,11 +235,8 @@ class ProxyDialog(QDialog):
             self.fill(proxy)
         self.setFixedSize(392, self.sizeHint().height())
 
-    def scheme(self):
-        return next(key for key, button in self.protocols.items() if button.isChecked())
-
     def fill(self, proxy):
-        self.protocols[proxy.scheme].setChecked(True)
+        self.protocol.setCurrentIndex(self.protocol.findData(proxy.scheme))
         self.host.setText(proxy.host)
         self.port.setText(str(proxy.port))
         self.username.setText(proxy.username)
@@ -250,7 +245,7 @@ class ProxyDialog(QDialog):
 
     def import_proxy(self):
         try:
-            self.fill(Proxy.parse(self.raw.text() or QApplication.clipboard().text(), self.scheme()))
+            self.fill(Proxy.parse(self.raw.text() or QApplication.clipboard().text(), self.protocol.currentData()))
             return True
         except ValueError:
             QMessageBox.warning(self, "代理配置", "请检查代理信息")
@@ -262,7 +257,7 @@ class ProxyDialog(QDialog):
             if self.raw.text() and not self.import_proxy():
                 return
             try:
-                proxy = Proxy(self.scheme(), self.host.text(), int(self.port.text()),
+                proxy = Proxy(self.protocol.currentData(), self.host.text(), int(self.port.text()),
                               self.username.text(), self.password.text())
             except ValueError:
                 QMessageBox.warning(self, "代理配置", "请检查代理信息")
@@ -281,14 +276,14 @@ class ProxyDialog(QDialog):
     def checked(self):
         self.body.setEnabled(True)
         self.unsetCursor()
-        self.result = self.check.result
+        self.exit_info = self.check.result
         self.proxy = self.check.proxy
         self.check.deleteLater()
         self.check = None
-        if self.verb != "测试" and self.result.status == "正常":
+        if self.verb != "测试" and self.exit_info.status == "正常":
             self.accept()
             return
-        self.show_result(self.result)
+        self.show_result(self.exit_info)
 
     def show_result(self, result):
         popup = QDialog(self)
@@ -811,7 +806,7 @@ class MainWindow(QMainWindow):
             dialog = ProxyDialog(self, self.store.proxy(env.id))
             try:
                 if dialog.exec():
-                    self.store.save_proxy(env.id, dialog.proxy, dialog.result)
+                    self.store.save_proxy(env.id, dialog.proxy, dialog.exit_info)
                     self.reload(env.id)
             finally:
                 dialog.deleteLater()

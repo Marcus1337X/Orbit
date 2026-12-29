@@ -18,8 +18,8 @@ def tls_proxy(tmp_path, monkeypatch):
     cert, key = tmp_path / "proxy.pem", tmp_path / "key.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
-                    "-addext", "subjectAltName=IP:127.0.0.1"], capture_output=True, check=True)
-    public = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "der"])
+                    "-addext", "subjectAltName=IP:127.0.0.1"], capture_output=True, check=True, timeout=10)
+    public = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "der"], timeout=10)
     pin = base64.b64encode(hashlib.sha256(public).digest()).decode()
     options = browser.proxy_options
     run = subprocess.run
@@ -105,8 +105,9 @@ def test_proxy_browser_exit(kernel, tmp_path, scheme, auth, monkeypatch):
 
     async def run():
         connections = []
-        async with await asyncio.start_server(
+        async with asyncio.timeout(45), await asyncio.start_server(
             lambda r, w: tunnel(r, w, scheme, auth, connections), "127.0.0.1", 0, ssl=tls,
+            ssl_shutdown_timeout=2 if tls else None, ssl_handshake_timeout=5 if tls else None,
         ) as server:
             port = server.sockets[0].getsockname()[1]
             proxy = Proxy(scheme, "127.0.0.1", port, "orbit" if auth else "", "sample" if auth else "")

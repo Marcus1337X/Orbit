@@ -20,7 +20,7 @@ Orbit 是一款 Windows x64 桌面工具，用于管理独立的 Chromix 浏览�
 
 启动及检测时需要联网。Orbit 使用 Windows 自带的 curl 通过当前连接访问 [ipwho.is](https://ipwhois.io/documentation)，查询出口地区和时区，按国家推断语言。修改代理后先显示新地区配置，启动后刷新实测值。代理不可用时停止启动，不回退到直连。
 
-代理账号和密码在界面及本地数据库中均为明文。首次启动会将旧版加密代理配置转换为明文。请妥善保管数据库和备份。SOCKS5 使用 Chromix 的原生认证，HTTP 和 HTTPS 需要账号时由随附的 Orbit Proxy 扩展处理代理认证。
+代理账号和密码在界面及本地数据库中均为明文。请妥善保管数据库和备份。SOCKS5 使用 Chromix 的原生认证，HTTP 和 HTTPS 需要账号时由随附的 Orbit Proxy 扩展处理代理认证。
 
 出口地区来自 IP 查询，语言地区来自浏览器的语言标签。两者一致时只显示出口地区。WebGL 由 SwiftShader 使用 CPU 渲染，GPU 厂商和渲染器显示 Chromix 网页实际读到的值。
 

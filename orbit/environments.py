@@ -1,4 +1,3 @@
-import ctypes
 import json
 import secrets
 import shutil
@@ -11,23 +10,6 @@ from .proxy import ExitInfo, Proxy
 
 
 MAX_ENVIRONMENTS = 10
-
-
-class DataBlob(ctypes.Structure):
-    _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.c_void_p)]
-
-
-def read_legacy_proxy(data: bytes) -> str:
-    # 仅用于将旧版 DPAPI 配置迁移到明文 JSON。
-    source = DataBlob(len(data), ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p))
-    output = DataBlob()
-    api = ctypes.windll.crypt32
-    if not api.CryptUnprotectData(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(output)):
-        raise ctypes.WinError()
-    try:
-        return ctypes.string_at(output.data, output.size).decode("utf-8")
-    finally:
-        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(output.data))
 
 
 @dataclass(frozen=True)
@@ -76,9 +58,6 @@ class EnvironmentStore:
                     pending_region TEXT
                 )
             """)
-            legacy = db.execute("SELECT env_id, config FROM proxies WHERE typeof(config) = 'blob'").fetchall()
-            for env_id, data in legacy:
-                db.execute("UPDATE proxies SET config = ? WHERE env_id = ?", (read_legacy_proxy(data), env_id))
 
     @contextmanager
     def connect(self):

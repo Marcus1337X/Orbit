@@ -1,35 +1,55 @@
 import asyncio
 import json
-import re
-from http.client import HTTPException
+import os
 from pathlib import Path
 from typing import Callable
-from urllib.request import urlopen
 
-from langcodes import Language
 from patchright.async_api import BrowserContext, async_playwright
 
 from .environments import Environment, EnvironmentStore
+from .proxy import Proxy, check_exit
 
 
 START_TIMEOUT_MS = 60_000
+AUTH_EXTENSION = Path(__file__).with_name("proxy_auth").resolve()
 
 
-def exit_region() -> tuple[str, str]:
-    url = "https://ipwho.is/?fields=success,country_code,timezone.id"
-    try:
-        with urlopen(url, timeout=8) as response:
-            data = json.load(response)
-        if data["success"] is not True:
-            raise ValueError("地区服务未返回结果")
-        country = data["country_code"]
-        zone = data["timezone"]["id"]
-        if not re.fullmatch("[A-Z]{2}", country) or not re.fullmatch(r"[A-Za-z0-9_+/-]+", zone):
-            raise ValueError("地区数据无效")
-        language = Language.get(f"und-{country}").maximize().language
-        return f"{language}-{country}", zone
-    except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
-        raise RuntimeError("无法识别出口 IP 地区，请检查网络后重试。") from error
+def exit_region(proxy: Proxy | None = None) -> tuple[str, str]:
+    result = check_exit(proxy)
+    if result.status != "正常":
+        if proxy:
+            raise RuntimeError(f"代理{result.status}，请检查代理配置。")
+        raise RuntimeError("无法识别出口 IP 地区，请检查网络后重试。")
+    return result.locale, result.timezone
+
+
+def proxy_options(proxy: Proxy | None):
+    launch_env = dict(os.environ)
+    launch_env.pop("CHROMIX_SOCKS5_AUTH", None)
+    if proxy is None:
+        return ["--no-proxy-server"], launch_env
+    args = [f"--proxy-server={proxy.server}"]
+    if proxy.username:
+        if proxy.scheme == "socks5":
+            launch_env["CHROMIX_SOCKS5_AUTH"] = json.dumps({
+                "version": 1, "host": proxy.host, "port": proxy.port,
+                "username": proxy.username, "password": proxy.password,
+            }, separators=(",", ":"))
+        else:
+            args.append(f"--load-extension={AUTH_EXTENSION}")
+    return args, launch_env
+
+
+async def configure_http_auth(context: BrowserContext, proxy: Proxy) -> None:
+    def matches(worker):
+        return worker.url.startswith("chrome-extension://") and worker.url.endswith("/orbit_proxy.js")
+
+    worker = next((w for w in context.service_workers if matches(w)), None)
+    if worker is None:
+        worker = await context.wait_for_event("serviceworker", predicate=matches, timeout=10_000)
+    await worker.evaluate("proxy => chrome.storage.session.set({proxy})", {
+        "host": proxy.host, "port": proxy.port, "username": proxy.username, "password": proxy.password,
+    })
 
 
 PROBE_SCRIPT = """() => {
@@ -168,7 +188,9 @@ class Browsers:
             raise RuntimeError("同时只能运行一个环境。")
         self.starting.add(env.id)
         try:
-            locale, timezone = await asyncio.to_thread(exit_region)
+            proxy = await asyncio.to_thread(self.store.proxy, env.id)
+            locale, timezone = await asyncio.to_thread(exit_region, proxy)
+            proxy_args, launch_env = proxy_options(proxy)
             profile = self.store.profile(env.id)
             setup_search = await asyncio.to_thread(needs_search_setup, profile)
             rename = await asyncio.to_thread(uses_default_name, profile)
@@ -184,7 +206,9 @@ class Browsers:
                 no_viewport=True,
                 chromium_sandbox=True,
                 ignore_default_args=True,
+                env=launch_env,
                 args=[
+                    *proxy_args,
                     f"--user-data-dir={profile.resolve()}",
                     "--remote-debugging-pipe",
                     "--no-first-run",
@@ -207,6 +231,8 @@ class Browsers:
                 timeout=START_TIMEOUT_MS,
             )
             try:
+                if proxy and proxy.scheme != "socks5" and proxy.username:
+                    await configure_http_auth(context, proxy)
                 page = context.pages[0] if context.pages else await context.wait_for_event(
                     "page", timeout=START_TIMEOUT_MS,
                 )

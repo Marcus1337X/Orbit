@@ -1,13 +1,34 @@
+import ctypes
 import json
 import secrets
 import shutil
 import sqlite3
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from .proxy import ExitInfo, Proxy
 
 
 MAX_ENVIRONMENTS = 10
+
+
+class DataBlob(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.c_void_p)]
+
+
+def protect_config(data: bytes, *, decrypt=False) -> bytes:
+    # Windows DPAPI 绑定当前用户，数据库不存明文凭据。
+    source = DataBlob(len(data), ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p))
+    output = DataBlob()
+    api = ctypes.windll.crypt32
+    transform = api.CryptUnprotectData if decrypt else api.CryptProtectData
+    if not transform(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(output)):
+        raise ctypes.WinError()
+    try:
+        return ctypes.string_at(output.data, output.size)
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(output.data))
 
 
 @dataclass(frozen=True)
@@ -49,6 +70,13 @@ class EnvironmentStore:
                     snapshot TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS proxies (
+                    env_id INTEGER PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
+                    config BLOB,
+                    pending_region TEXT
+                )
+            """)
 
     @contextmanager
     def connect(self):
@@ -64,6 +92,28 @@ class EnvironmentStore:
     def save_fingerprint(self, env_id: int, values: dict) -> None:
         with self.connect() as db:
             db.execute("INSERT OR REPLACE INTO fingerprints VALUES (?, ?)", (env_id, json.dumps(values)))
+            db.execute("UPDATE proxies SET pending_region = NULL WHERE env_id = ?", (env_id,))
+
+    def proxy(self, env_id: int) -> Proxy | None:
+        with self.connect() as db:
+            row = db.execute("SELECT config FROM proxies WHERE env_id = ?", (env_id,)).fetchone()
+        if row and row[0] is not None:
+            return Proxy(**json.loads(protect_config(row[0], decrypt=True)))
+        return None
+
+    def save_proxy(self, env_id: int, proxy: Proxy | None, result: ExitInfo) -> None:
+        if result.status != "正常" or not result.ip:
+            raise ValueError("出口检测失败")
+        config = protect_config(json.dumps(asdict(proxy)).encode()) if proxy else None
+        region = {"exitCountry": result.country, "region": result.country,
+                  "language": result.locale, "timezone": result.timezone}
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO proxies VALUES (?, ?, ?)", (env_id, config, json.dumps(region)))
+
+    def pending_regions(self) -> dict[int, dict]:
+        with self.connect() as db:
+            rows = db.execute("SELECT env_id, pending_region FROM proxies WHERE pending_region IS NOT NULL")
+            return {key: json.loads(data) for key, data in rows}
 
     def list(self) -> list[Environment]:
         with self.connect() as db:

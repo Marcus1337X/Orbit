@@ -2,17 +2,18 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QDialogButtonBox,
-    QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
 from .environments import MAX_ENVIRONMENTS, Environment, EnvironmentStore
+from .proxy import PROTOCOLS, ExitInfo, Proxy, check_exit
 from .worker import BrowserWorker
 
 
@@ -166,6 +167,154 @@ class EnvironmentDialog(QDialog):
 
     def values(self) -> tuple[str, bool]:
         return self.name.text().strip(), self.modes[1].isChecked()
+
+
+class ProxyCheck(QThread):
+    def __init__(self, parent, proxy):
+        super().__init__(parent)
+        self.proxy = proxy
+
+    def run(self):
+        try:
+            self.result = check_exit(self.proxy)
+        except OSError:
+            self.result = ExitInfo("连接失败", 0)
+
+
+class ProxyDialog(QDialog):
+    def __init__(self, parent, proxy: Proxy | None):
+        super().__init__(parent)
+        self.setWindowTitle("代理配置")
+        self.check = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(TitleBar(self, "globe"))
+        self.body = QWidget()
+        layout.addWidget(self.body)
+        form = QVBoxLayout(self.body)
+        form.setContentsMargins(22, 16, 22, 20)
+        form.setSpacing(7)
+        form.addWidget(QLabel("代理信息", objectName="fieldLabel"))
+        source = QHBoxLayout()
+        form.addLayout(source)
+        self.raw = QLineEdit()
+        self.raw.setEchoMode(QLineEdit.EchoMode.Password)
+        self.raw.returnPressed.connect(self.import_proxy)
+        source.addWidget(self.raw, 1)
+        action = QPushButton("导入")
+        action.setIcon(icon("copy"))
+        action.setAutoDefault(False)
+        action.clicked.connect(self.import_proxy)
+        source.addWidget(action)
+        protocols = QHBoxLayout()
+        form.addLayout(protocols)
+        self.protocols = {}
+        for scheme in PROTOCOLS:
+            button = QPushButton(scheme.upper(), objectName="mode")
+            button.setAutoDefault(False)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            protocols.addWidget(button)
+            self.protocols[scheme] = button
+        self.protocols["http"].setChecked(True)
+        self.host, self.port, self.username, self.password = (QLineEdit() for _ in range(4))
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        for title, edit in (("地址", self.host), ("端口", self.port),
+                            ("账号（可选）", self.username), ("密码（可选）", self.password)):
+            form.addWidget(QLabel(title, objectName="fieldLabel"))
+            form.addWidget(edit)
+        form.addSpacing(10)
+        buttons = QHBoxLayout()
+        form.addLayout(buttons)
+        for title in ("测试", "重置", "保存"):
+            button = QPushButton(title)
+            button.setAutoDefault(False)
+            button.setProperty("primary", title == "保存")
+            button.clicked.connect(lambda checked=False, verb=title: self.begin(verb))
+            buttons.addWidget(button, 1)
+        if proxy:
+            self.fill(proxy)
+        self.setFixedSize(392, self.sizeHint().height())
+
+    def scheme(self):
+        return next(key for key, button in self.protocols.items() if button.isChecked())
+
+    def fill(self, proxy):
+        self.protocols[proxy.scheme].setChecked(True)
+        self.host.setText(proxy.host)
+        self.port.setText(str(proxy.port))
+        self.username.setText(proxy.username)
+        self.password.setText(proxy.password)
+        self.raw.clear()
+
+    def import_proxy(self):
+        try:
+            self.fill(Proxy.parse(self.raw.text() or QApplication.clipboard().text(), self.scheme()))
+            return True
+        except ValueError:
+            QMessageBox.warning(self, "代理配置", "请检查代理信息")
+            return False
+
+    def begin(self, verb):
+        proxy = None
+        if verb != "重置":
+            if self.raw.text() and not self.import_proxy():
+                return
+            try:
+                proxy = Proxy(self.scheme(), self.host.text(), int(self.port.text()),
+                              self.username.text(), self.password.text())
+            except ValueError:
+                QMessageBox.warning(self, "代理配置", "请检查代理信息")
+                return
+        self.verb = verb
+        self.body.setEnabled(False)
+        self.setCursor(Qt.CursorShape.WaitCursor)
+        self.check = ProxyCheck(self, proxy)
+        self.check.finished.connect(self.checked)
+        self.check.start()
+
+    def reject(self):
+        if self.check is None:
+            super().reject()
+
+    def checked(self):
+        self.body.setEnabled(True)
+        self.unsetCursor()
+        self.result = self.check.result
+        self.proxy = self.check.proxy
+        self.check.deleteLater()
+        self.check = None
+        if self.verb != "测试" and self.result.status == "正常":
+            self.accept()
+            return
+        self.show_result(self.result)
+
+    def show_result(self, result):
+        popup = QDialog(self)
+        popup.setWindowTitle("测试结果")
+        layout = QVBoxLayout(popup)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(TitleBar(popup, "globe"))
+        rows = QGridLayout()
+        rows.setContentsMargins(20, 12, 20, 18)
+        rows.setVerticalSpacing(12)
+        rows.setHorizontalSpacing(24)
+        layout.addLayout(rows)
+        for index, (title, value) in enumerate((
+            ("连接状态", result.status), ("出口地址", result.ip),
+            ("国家地区", result.location), ("请求延迟", f"{result.latency} ms"),
+        )):
+            rows.addWidget(QLabel(title, objectName="fieldLabel"), index, 0)
+            label = QLabel()
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setText(value or "—")
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            rows.addWidget(label, index, 1)
+        popup.setMinimumWidth(350)
+        QTimer.singleShot(5000, popup, popup.accept)
+        popup.exec()
+        popup.deleteLater()
 
 
 class GenerationView(QWidget):
@@ -540,6 +689,10 @@ class MainWindow(QMainWindow):
             select = current.id
         self.environments = {env.id: env for env in self.store.list()}
         self.observed = self.store.fingerprints()
+        self.pending_regions = self.store.pending_regions()
+        for key, region in self.pending_regions.items():
+            if key in self.observed:
+                self.observed[key].update(region)
         self.env_list.blockSignals(True)
         self.env_list.clear()
         self.count_label.setText(str(len(self.environments)))
@@ -620,7 +773,8 @@ class MainWindow(QMainWindow):
         for text, callback, enabled in (
             ("启动", self.start_environment, idle and self.browser_available()),
             ("停止", self.stop_environment, state == "running"),
-            ("编辑", self.edit_environment, idle), ("重置", self.reset_environment, idle),
+            ("编辑", self.edit_environment, idle), ("代理", self.configure_proxy, idle),
+            ("重置", self.reset_environment, idle),
             ("删除", self.delete_environment, idle),
         ):
             action = menu.addAction(text)
@@ -648,6 +802,21 @@ class MainWindow(QMainWindow):
                     self.reload(env.id)
                 except Exception as error:
                     self.operation_failed(env.id, "edit", str(error))
+
+    def configure_proxy(self) -> None:
+        env = self.current()
+        if not env or self.state(env) not in ("stopped", "exited"):
+            return
+        try:
+            dialog = ProxyDialog(self, self.store.proxy(env.id))
+            try:
+                if dialog.exec():
+                    self.store.save_proxy(env.id, dialog.proxy, dialog.result)
+                    self.reload(env.id)
+            finally:
+                dialog.deleteLater()
+        except Exception as error:
+            self.operation_failed(env.id, "proxy", str(error))
 
     def confirm_environment_action(self, verb: str, message: str) -> bool:
         box = QMessageBox(
@@ -695,6 +864,7 @@ class MainWindow(QMainWindow):
             return
         self.states[env_id] = state
         if values is not None:
+            self.pending_regions.pop(env_id, None)
             self.observed[env_id] = values
         for row in range(self.env_list.count()):
             item = self.env_list.item(row)
@@ -705,7 +875,7 @@ class MainWindow(QMainWindow):
 
     def operation_failed(self, env_id: int, action: str, error: str) -> None:
         verbs = {"start": "启动", "stop": "停止", "reset": "重置", "delete": "删除",
-                 "edit": "编辑", "create": "新建", "close": "关闭"}
+                 "edit": "编辑", "create": "新建", "close": "关闭", "proxy": "配置代理"}
         if action == "delete":
             self.reload()
         message = "指纹生成失败。" if action == "generate" else f"{verbs[action]}环境失败。"
@@ -718,7 +888,7 @@ class MainWindow(QMainWindow):
                           QMessageBox.StandardButton.Ok, self)
         if env_id in self.environments:
             box.setInformativeText(f"环境编号 {self.environments[env_id].number}")
-        if "无法识别出口 IP" in error:
+        if "无法识别出口 IP" in error or error.startswith("代理"):
             box.setInformativeText(error)
         elif launch_timeout and env_id in self.environments:
             env = self.environments[env_id]

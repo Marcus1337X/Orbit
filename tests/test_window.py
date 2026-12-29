@@ -141,7 +141,7 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
 
         def choose_edit():
             menu = QApplication.activePopupWidget()
-            assert [a.text() for a in menu.actions()][-3:] == ["编辑", "重置", "删除"]
+            assert [a.text() for a in menu.actions()][-4:] == ["编辑", "代理", "重置", "删除"]
             action = next(action for action in menu.actions() if action.text() == "编辑")
             QTimer.singleShot(0, edit)
             qtbot.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())

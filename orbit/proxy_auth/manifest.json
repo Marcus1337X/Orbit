@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Orbit Proxy",
+  "version": "1.0",
+  "permissions": ["webRequest", "webRequestAuthProvider", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "orbit_proxy.js"}
+}

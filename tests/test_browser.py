@@ -111,7 +111,8 @@ def test_web_locale_without_matching_ui_pack(kernel, tmp_path, monkeypatch):
             await browsers.close()
 
     with local_origin() as origin:
-        asyncio.run(run())
+        asyncio.run(run(origin))
+
 
 def test_default_region_follows_exit_on_restart(kernel, tmp_path):
     async def run():

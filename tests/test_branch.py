@@ -43,7 +43,7 @@ def test_loop_single_and_stop():
     async def exercise():
         loop = Step.new("loop")
         wait = Step.new("wait")
-        wait.inputs.update(duration="0")
+        wait.inputs.update(duration="0.1")
         loop.children.append(wait)
         events = []
         runner = FlowRun(Flow("单步", [loop]), events.append, single=True)

@@ -43,7 +43,7 @@ def test_registry_variables_and_start(monkeypatch):
     start.output = "结果"
     end.inputs["text"] = "{{结果}}!"
     start.children.append(end)
-    flow = Flow("顺序", [first, disabled, start], {"输入": "abc"}, 1)
+    flow = Flow("顺序", [first, disabled, start], {"输入": "abc"}, 0.1)
     events = []
     run = FlowRun(flow, events.append, disabled.id)
     assert asyncio.run(run.execute(None)) == "完成"
@@ -56,9 +56,9 @@ def test_registry_variables_and_start(monkeypatch):
 @pytest.mark.parametrize("policy, expected", [("stop", "失败"), ("continue", "部分失败")])
 def test_timeout_and_failure(policy, expected):
     slow, next_step = Step.new("wait"), Step.new("wait")
-    slow.timeout = 5
+    slow.timeout = 0.1
     slow.on_error = policy
-    next_step.inputs["duration"] = "0"
+    next_step.inputs["duration"] = "0.1"
     events = []
     run = FlowRun(Flow("超时", [slow, next_step]), events.append)
     assert asyncio.run(run.execute(None)) == expected
@@ -72,9 +72,9 @@ def test_timeout_and_failure(policy, expected):
 def test_single_pause_resume_stop():
     async def exercise():
         steps = [Step.new("wait") for _ in range(3)]
-        steps[0].inputs["duration"] = "0"
-        steps[1].inputs["duration"] = "80"
-        steps[1].timeout = 250
+        steps[0].inputs["duration"] = "0.1"
+        steps[1].inputs["duration"] = "0.2"
+        steps[1].timeout = 0.4
         events = []
         run = FlowRun(Flow("控制", steps), events.append, single=True)
         task = asyncio.create_task(run.execute(None))

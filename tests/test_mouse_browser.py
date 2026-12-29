@@ -48,8 +48,8 @@ def test_mouse_browser(headless, kernel, tmp_path):
 
         async def act(action, **options):
             step = Step.new("mouse")
-            step.inputs.update(action=action, selector=rule, target="#end", move_ms="60", **options)
-            step.timeout = 1500
+            step.inputs.update(action=action, selector=rule, target="#end", move_ms="0.1", **options)
+            step.timeout = 2
             logs = []
             result = await FlowRun(Flow("操作", [step]), logs.append).execute(page)
             return result, logs[-1].message

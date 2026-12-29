@@ -49,8 +49,8 @@ class Scripts(QDialog):
         controls = QHBoxLayout()
         body.addLayout(controls)
         controls.addWidget(QLabel("超时"))
-        self.timeout = duration(1)
-        self.timeout.setValue(10000)
+        self.timeout = duration(0.1)
+        self.timeout.setValue(10)
         controls.addWidget(self.timeout)
         controls.addStretch()
         self.test = button("测试", "play", self.execute)
@@ -133,7 +133,7 @@ class Scripts(QDialog):
     async def run(self, code, timeout):
         result = ""
         try:
-            async with asyncio.timeout(timeout / 1000):
+            async with asyncio.timeout(timeout):
                 result = str(await run_script(code, self.logged.emit))
         except TimeoutError:
             self.logged.emit("运行超时")

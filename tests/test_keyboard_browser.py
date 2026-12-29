@@ -19,7 +19,7 @@ def test_keyboard(kernel, tmp_path):
             first, second, select, erase = [Step.new("keyboard") for _ in range(4)]
             first.inputs.update(text=" 你好 Aa1!", clear="是")
             second.inputs.update(source="脚本输出", script="sample", entry="逐字符",
-                                 char_ms="5-10", key_ms="2", pause_every="2", pause_ms="10")
+                                 char_ms="0.1-0.2", key_ms="0.1", pause_every="2", pause_ms="0.1")
             select.inputs.update(action="按键", key="Ctrl+a")
             erase.inputs.update(action="按键", key="Backspace")
             logs = []

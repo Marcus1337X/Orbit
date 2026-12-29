@@ -13,9 +13,10 @@ from .branches import COMPARE, TESTS, branch_fields, condition, loop, loop_contr
 from .data_nodes import READ_TYPES, WAIT_TYPES, read_data, read_fields, wait_fields, wait_for
 from .environments import EnvironmentStore
 from .keyboard import KEY_OPTIONS, key_action, key_fields, required
+from .pages import OPERATIONS, browser_action, page_fields
 from .mouse import (
     ACTIONS, EASING, LOCATIONS, OPTIONS, PATHS, coordinate, distance,
-    mouse_action, mouse_fields, selector, timing, trajectory,
+    mouse_action, mouse_fields, optional_time, seconds, selector, timing, trajectory,
 )
 
 
@@ -44,12 +45,6 @@ def web_url(value):
     return value
 
 
-def milliseconds(value):
-    if not re.fullmatch(r"[0-9]{1,8}", value) or int(value) > 86400000:
-        raise ValueError("等待时间须为 0 至 86400000 毫秒")
-    return int(value)
-
-
 async def open_url(run, url):
     response = await run.page.goto(url, wait_until="domcontentloaded", timeout=0)
     if response and response.status >= 400:
@@ -61,8 +56,8 @@ NODES = {
     "open": Node("打开网页", "globe", {"url": Parameter("网址", "https://www.google.com/", web_url)}, open_url),
     "wait": Node("等待", "clock", {
         "condition": Parameter("等待方式", "固定时间", str, WAIT_TYPES),
-        "duration": Parameter("毫秒", "1000", milliseconds),
-        "period": Parameter("毫秒范围", "500-1500", timing),
+        "duration": Parameter("时间（秒）", "1", seconds),
+        "period": Parameter("秒数范围", "0.5-1.5", timing),
         "seed": Parameter("随机种子", "1", coordinate),
         "selector": Parameter("定位规则", "", selector),
     }, wait_for, wait_fields),
@@ -71,6 +66,16 @@ NODES = {
         "selector": Parameter("定位规则", "", selector),
         "attribute": Parameter("属性名称", "", required),
     }, read_data, read_fields),
+    "browser": Node("浏览器操作", "app-window", {
+        "action": Parameter("操作", "新建标签页", str, OPERATIONS),
+        "url": Parameter("网址（可选）", "", lambda value: web_url(value) if value else ""),
+        "by": Parameter("查找方式", "序号", str, ("序号", "标题", "网址")),
+        "match": Parameter("匹配内容", "1", required),
+        "selector": Parameter("定位规则", "", selector),
+        "file": Parameter("文件路径", "", required),
+        "reply": Parameter("下次弹窗", "确定", str, ("确定", "取消")),
+        "prompt": Parameter("填写内容", "", str),
+    }, browser_action, page_fields),
     "if": Node("条件判断", "git-branch", {
         "test": Parameter("条件", "元素存在", str, TESTS),
         "selector": Parameter("定位规则", "", selector),
@@ -100,15 +105,15 @@ NODES = {
         "path": Parameter("移动方式", "直线", str, PATHS),
         "track": Parameter("轨迹", "", trajectory),
         "easing": Parameter("速度", "匀速", str, EASING),
-        "move_ms": Parameter("移动毫秒", "250", timing),
+        "move_ms": Parameter("移动（秒）", "0.3", optional_time),
         "initial": Parameter("起始位置", "当前位置", str, ("当前位置", "指定")),
         "start_x": Parameter("起点 X", "0", coordinate),
         "start_y": Parameter("起点 Y", "0", coordinate),
         "aim": Parameter("元素位置", "中心", str, ("中心", "偏移")),
         "offset_x": Parameter("偏移 X", "0", distance),
         "offset_y": Parameter("偏移 Y", "0", distance),
-        "hold_ms": Parameter("按住毫秒", "0", timing),
-        "interval_ms": Parameter("操作间隔", "0", timing),
+        "hold_ms": Parameter("按住（秒）", "关闭", optional_time),
+        "interval_ms": Parameter("间隔（秒）", "关闭", optional_time),
         "seed": Parameter("随机种子", "1", coordinate),
     }, mouse_action, mouse_fields),
     "keyboard": Node("键盘操作", "keyboard", {
@@ -119,10 +124,10 @@ NODES = {
         "source": Parameter("来源", "固定文本", str, ("固定文本", "脚本输出")),
         "entry": Parameter("输入方式", "一次性", str, ("一次性", "逐字符")),
         "clear": Parameter("先清空", "否", str, ("否", "是")),
-        "char_ms": Parameter("字符间隔", "50", timing),
-        "key_ms": Parameter("按住毫秒", "0", timing),
+        "char_ms": Parameter("字间（秒）", "0.1", optional_time),
+        "key_ms": Parameter("按住（秒）", "关闭", optional_time),
         "pause_every": Parameter("每隔几字", "0", coordinate),
-        "pause_ms": Parameter("停顿毫秒", "0", timing),
+        "pause_ms": Parameter("停顿（秒）", "关闭", optional_time),
         "seed": Parameter("随机种子", "1", coordinate),
     }, key_action, key_fields),
 }
@@ -141,7 +146,7 @@ class Step:
     note: str = ""
     enabled: bool = True
     output: str = ""
-    timeout: int = 30000
+    timeout: float = 30
     on_error: str = "stop"
     otherwise: bool = False
     children: list["Step"] = field(default_factory=list)
@@ -209,7 +214,7 @@ class Flow:
     name: str
     steps: list[Step] = field(default_factory=list)
     variables: dict[str, str] = field(default_factory=dict)
-    interval: int = 0
+    interval: float = 0
 
     def plan(self, start=None):
         steps = list(walk(self.steps))
@@ -298,6 +303,7 @@ class FlowRun:
         self.page = None
         self.pointer = (0, 0)
         self.scripts = {}
+        self.dialogs = {}
         self.stop_reason = ""
         self.task = None
 
@@ -377,7 +383,7 @@ class FlowRun:
                 self.pause()
             await self.gate.wait()
             if self.previous and self.flow.interval:
-                await self.delay(self.flow.interval)
+                await self.delay(self.flow.interval * 1000)
             await self.gate.wait()
             self.current = step
             self.previous = True
@@ -385,16 +391,16 @@ class FlowRun:
             started = monotonic()
             try:
                 params = step.parameters(self.variables)
-                async with asyncio.timeout(step.timeout / 1000) as self.deadline:
+                async with asyncio.timeout(step.timeout) as self.deadline:
                     value = await NODES[step.kind].execute(self, **params)
                 output = len(value) if step.kind == "loop" else value
                 if step.output:
                     self.variables[step.output] = output
-                elapsed = round((monotonic() - started) * 1000)
-                self.report(step, "成功", f"{elapsed} ms · {str(output)[:500]}")
+                elapsed = monotonic() - started
+                self.report(step, "成功", f"{elapsed:.3f} 秒 · {str(output)[:500]}")
             except Exception as error:
                 self.failed = True
-                reason = f"超时（{step.timeout} ms）" if isinstance(error, TimeoutError) else str(error)
+                reason = f"超时（{step.timeout:g} 秒）" if isinstance(error, TimeoutError) else str(error)
                 self.report(step, "失败", reason)
                 if step.on_error == "stop":
                     return "停止"

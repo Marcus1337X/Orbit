@@ -18,7 +18,7 @@ def test_flow_browser(qtbot, kernel, tmp_path, headless):
         first.inputs["url"] = "{{站点}}"
         first.output = "当前网址"
         wait = Step.new("wait")
-        wait.inputs["duration"] = "100"
+        wait.inputs["duration"] = "0.1"
         last = Step.new("open")
         last.inputs["url"] = "{{当前网址}}next"
         FlowStore(store).save(Flow("测试", [first, wait, last], {"站点": origin}))
@@ -44,8 +44,8 @@ def test_flow_browser(qtbot, kernel, tmp_path, headless):
             assert window.browser_available() and not worker.browsers.contexts
             assert bool(store.list()[0].headless) != headless
 
-            view.flow.steps[1].inputs["duration"] = "60000"
-            view.flow.steps[1].timeout = 90000
+            view.flow.steps[1].inputs["duration"] = "60"
+            view.flow.steps[1].timeout = 90
             view.start(wait.id)
             qtbot.waitUntil(lambda: view.items[wait.id].text(1) == "执行中" or not view.phase, timeout=90000)
             assert view.phase == "运行中", view.logs.toPlainText()

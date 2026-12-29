@@ -52,13 +52,22 @@ def coordinate(value):
     return number
 
 
+def seconds(value):
+    if not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,3})?", value) or not 0.1 <= float(value) <= 86400:
+        raise ValueError("请填写 0.1 至 86400 秒")
+    return round(float(value) * 1000)
+
+
 def timing(value):
-    if not re.fullmatch(r"[0-9]{1,8}(-[0-9]{1,8})?", value):
-        raise ValueError("毫秒值应为整数或区间，如 100-300")
-    bounds = list(map(int, value.split("-")))
-    if bounds[0] > bounds[-1] or bounds[-1] > 86400000:
+    parts = value.split("-")
+    bounds = list(map(seconds, parts))
+    if len(parts) > 2 or bounds[0] > bounds[-1]:
         raise ValueError("时间区间无效")
     return bounds[0], bounds[-1]
+
+
+def optional_time(value):
+    return (0, 0) if value == "关闭" else timing(value)
 
 
 def trajectory(value):
@@ -66,8 +75,11 @@ def trajectory(value):
     for line in value.splitlines():
         parts = line.strip().split(",")
         if len(parts) != 3:
-            raise ValueError("轨迹格式为 X,Y,毫秒")
-        x, y, ms = (coordinate(part.strip()) for part in parts)
+            raise ValueError("轨迹格式为 X,Y,秒")
+        x, y = (coordinate(part.strip()) for part in parts[:2])
+        if not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,3})?", parts[2].strip()):
+            raise ValueError("轨迹时间应为秒数")
+        ms = round(float(parts[2]) * 1000)
         if (not points and ms != 0) or (points and ms <= points[-1][2]):
             raise ValueError("轨迹时间须从 0 开始递增")
         points.append((x, y, ms))
@@ -210,4 +222,4 @@ async def mouse_action(run, action, mode, move_ms, interval_ms, seed, path, easi
                 await mouse.up(button=button, click_count=count)
     if interval:
         await run.delay(interval)
-    return f"{action} · 种子 {seed} · 移动 {round(samples[-1][0] * 1000)} ms · 按住 {hold} ms · 间隔 {interval} ms"
+    return f"{action} · 种子 {seed} · 移动 {samples[-1][0]:g} 秒 · 按住 {hold/1000:g} 秒 · 间隔 {interval/1000:g} 秒"

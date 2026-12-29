@@ -24,7 +24,7 @@ async def wait_for(run, condition, **params):
             rng = Random(f"{params['seed']}:{run.current.id}")
             duration = rng.randint(*params["period"])
         await run.delay(duration)
-        return str(duration)
+        return f"{duration / 1000:g}"
     return condition
 
 

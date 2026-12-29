@@ -5,9 +5,9 @@ from sqlite3 import Error as DatabaseError
 from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize
 from PySide6.QtGui import QColor, QBrush
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDialog, QFormLayout, QFrame,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox,
+    QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QDoubleSpinBox,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -65,10 +65,14 @@ def combo():
 
 
 def duration(minimum):
-    box = QSpinBox()
-    box.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-    box.setRange(minimum, 86400000)
-    box.setSuffix(" ms")
+    box = QDoubleSpinBox()
+    box.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+    box.setDecimals(1)
+    box.setSingleStep(0.1)
+    box.setRange(minimum, 86400)
+    if not minimum:
+        box.setSpecialValueText("关闭")
+    box.setSuffix(" 秒")
     return box
 
 
@@ -173,7 +177,7 @@ class FlowView(QWidget):
         top.addWidget(self.mode)
         top.addWidget(QLabel("间隔", objectName="muted"))
         self.interval = duration(0)
-        self.interval.setToolTip("相邻步骤之间等待的毫秒数。1000 毫秒等于 1 秒。")
+        self.interval.setToolTip("相邻步骤之间等待的秒数。调到 0 可关闭。")
         self.interval.setFixedWidth(105)
         self.interval.valueChanged.connect(self.change_interval)
         top.addWidget(self.interval)
@@ -580,7 +584,7 @@ class FlowView(QWidget):
         output = QLineEdit(step.output)
         output.setToolTip("输出变量名")
         form.addRow("输出", output)
-        timeout = duration(1)
+        timeout = duration(0.1)
         timeout.setValue(step.timeout)
         form.addRow("超时", timeout)
         failure = combo()
@@ -724,7 +728,7 @@ class FlowView(QWidget):
                 edit = QPlainTextEdit()
                 edit.setFixedHeight(80)
                 edit.setPlainText(value)
-                edit.setToolTip("每行填写 X,Y,毫秒。时间从 0 开始递增。移动时长填 0 使用录制时长。")
+                edit.setToolTip("每行填写 X,Y,秒。时间从 0 开始递增。移动时长填“关闭” 使用录制时长。")
                 if key == "text":
                     edit.setToolTip("输入内容，保留空格和换行。可使用 {{变量名}}。")
                 edit.textChanged.connect(lambda field=edit, k=key: update(k, field.toPlainText()))
@@ -735,7 +739,7 @@ class FlowView(QWidget):
                 elif key == "pause_every":
                     edit.setToolTip("每输入多少个字符停顿一次。填 0 不停顿。")
                 elif key.endswith("_ms"):
-                    edit.setToolTip("单位为毫秒。可填固定值或范围，如 100-300。")
+                    edit.setToolTip("最短 0.1 秒。可填 0.1-0.3 或“关闭”。")
                 elif key == "seed":
                     edit.setToolTip("同一步骤使用相同的种子，随机时间就能复现。")
                 elif key == "items":
@@ -744,10 +748,28 @@ class FlowView(QWidget):
                     edit.setToolTip("选择变量，也可直接填写比较的内容。")
                 elif key == "count":
                     edit.setToolTip("输入循环次数。单次流程最多累计 10000 次。")
+                elif key == "file":
+                    def choose_file(_, field=edit):
+                        action = data["action"]
+                        if action == "上传文件":
+                            path, _ = QFileDialog.getOpenFileName(self, "选择上传文件")
+                        else:
+                            pattern = "图片 (*.png *.jpg)" if action == "页面截图" else "所有文件 (*)"
+                            path, _ = QFileDialog.getSaveFileName(self, "另存为", "", pattern)
+                        if path:
+                            field.setText(path)
+                    browse = edit.addAction(icon("layers"), QLineEdit.ActionPosition.TrailingPosition)
+                    browse.setToolTip("选择上传文件或保存位置。")
+                    browse.triggered.connect(choose_file)
+                    edit.setToolTip("填写完整路径和文件名。保存时请使用新文件名。")
+                elif key == "match":
+                    edit.setToolTip("序号从 1 开始。标题和网址按包含的内容查找，只能匹配一个标签页。")
+                elif key == "prompt":
+                    edit.setToolTip("放在触发弹窗的步骤前，仅处理此标签页的下一次弹窗。")
                 elif key == "period":
-                    edit.setToolTip("填写最短和最长毫秒数，例如 500-1500。")
+                    edit.setToolTip("填写最短和最长秒数，如 0.5-1.5。")
                 elif key == "duration":
-                    edit.setToolTip("1000 毫秒等于 1 秒。")
+                    edit.setToolTip("单位为秒，最短 0.1 秒。")
                 elif key == "url":
                     edit.setToolTip("填写完整网址或选择变量。")
                 elif key == "attribute":

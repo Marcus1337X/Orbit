@@ -127,7 +127,7 @@ async def record_motion(page):
             function sample(e) {
                 const now = Math.round(performance.now());
                 start ??= now;
-                const ms = now - start;
+                const ms = (now - start) / 1000;
                 if (!points.length || ms > points.at(-1)[2]) points.push([e.clientX, e.clientY, ms]);
             }
             function finish(value) {

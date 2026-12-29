@@ -15,7 +15,7 @@ def test_data_and_wait(kernel, tmp_path):
             return step
 
         add("wait", condition="页面加载")
-        add("wait", "间隔", condition="区间时间", period="10-20")
+        add("wait", "间隔", condition="区间时间", period="0.1-0.2")
         add("wait", condition="元素出现", selector="i")
         add("wait", condition="元素消失", selector="i")
         add("data", "名称", selector="a")
@@ -27,15 +27,15 @@ def test_data_and_wait(kernel, tmp_path):
         await page.evaluate("""() => setTimeout(() => {
             let node = document.body.appendChild(document.createElement('i'));
             node.textContent = 'ready'; setTimeout(() => node.remove(), 500)
-        }, 200)""")
+        }, 400)""")
         events = []
         run = FlowRun(flow, events.append)
         assert await run.execute(page) == "完成", events
-        assert 10 <= int(run.variables.pop("间隔")) <= 20
+        assert 0.1 <= float(run.variables.pop("间隔")) <= 0.2
         assert run.variables == {"名称": "网页", "链接": "https://example.org/path", "属性": "标题",
                                  "列表": ["A", "B"], "数量": 2, "引用": "2"}
         flow.steps.clear()
-        add("wait", selector="i", condition="元素出现").timeout = 100
+        add("wait", selector="i", condition="元素出现").timeout = 0.1
         another = FlowRun(flow, events.append)
         assert await another.execute(page) == "失败"
         assert not another.variables and "超时" in events[-1].message

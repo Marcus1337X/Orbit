@@ -77,12 +77,12 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 QWidget#flowView, QWidget#paramBody, QTreeWidget, QScrollArea { background: white; }
 QFrame#inspector { background: #ffffff; border-left: 1px solid #e2e5e9; }
 QFrame#flowHeader { background: #fafbfc; border-bottom: 1px solid #e2e5e9; }
-QWidget#flowView QLineEdit, QWidget#flowView QComboBox, QSpinBox {
+QWidget#flowView QLineEdit, QWidget#flowView QComboBox, QDoubleSpinBox {
     color: #334155; background: white; border: 1px solid #dde2e8;
     padding: 2px 7px; min-height: 28px; font-size: 14px; border-radius: 6px;
 }
-QWidget#flowView QSpinBox QLineEdit { border: none; padding: 0; min-height: 0; }
-QWidget#flowView QLineEdit:focus, QWidget#flowView QComboBox:focus, QSpinBox:focus { border-color: #8190a1; }
+QWidget#flowView QDoubleSpinBox QLineEdit { border: none; padding: 0; min-height: 0; }
+QWidget#flowView QLineEdit:focus, QWidget#flowView QComboBox:focus, QDoubleSpinBox:focus { border-color: #8190a1; }
 QWidget#flowView QLabel { font-size: 14px; }
 QWidget#flowView QLabel#invalid { color: #c73753; font-size: 13px; }
 QPushButton#flowButton { padding: 2px 10px; border-radius: 6px; }

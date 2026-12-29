@@ -14,19 +14,19 @@ from orbit.window import MainWindow
 def test_motion_defaults(tmp_path):
     store = FlowStore(EnvironmentStore(tmp_path))
     values = store.defaults("mouse")
-    values["move_ms"] = "10-20"
+    values["move_ms"] = "0.1-0.2"
     store.save_defaults("mouse", values)
     step = Step.new("mouse")
     step.inputs.update(mode="坐标", action="移动")
-    assert step.parameters(defaults=store.defaults("mouse"))["move_ms"] == (10, 20)
-    step.inputs["move_ms"] = "40"
-    assert step.parameters(defaults=values)["move_ms"] == (40, 40)
-    step.inputs["move_ms"] = "50-20"
+    assert step.parameters(defaults=store.defaults("mouse"))["move_ms"] == (100, 200)
+    step.inputs["move_ms"] = "0.4"
+    assert step.parameters(defaults=values)["move_ms"] == (400, 400)
+    step.inputs["move_ms"] = "0.05-0.2"
     with pytest.raises(ValueError):
         step.parameters()
     path = list(motion((0, 0), (100, 0), "贝塞尔", "加速", 160))
     assert path[4][1][1] > 0 and path[4][0] > 0.08 and path[-1] == (.16, (100, 0))
-    track = trajectory("2,3,0\n5,6,15\n30,40,100")
+    track = trajectory("2,3,0\n5,6,0.015\n30,40,0.1")
     assert list(motion((2, 3), (30, 40), "轨迹回放", "匀速", 0, track))[1] == (.015, (5, 6))
     with pytest.raises(ValueError):
         trajectory("2,3,0\n5,6,0")
@@ -50,7 +50,7 @@ def test_mouse_form(tmp_path, qtbot):
         assert panel.findChild(QLineEdit, "input_to_y").isVisible()
         more = next(b for b in panel.findChildren(QPushButton) if b.text() == "更多设置")
         more.click()
-        panel.findChild(QLineEdit, "input_move_ms").setText("420")
+        panel.findChild(QLineEdit, "input_move_ms").setText("0.42")
         assert view.current_step().parameters()["move_ms"] == (420, 420)
         next(b for b in panel.findChildren(QPushButton) if b.text() == "恢复默认").click()
         assert "move_ms" not in view.current_step().inputs
@@ -70,7 +70,7 @@ def test_mouse_reproducible():
     page = Page()
     page.mouse = page
     step = Step.new("mouse")
-    step.inputs.update(mode="坐标", action="移动", x="142", y="32", move_ms="30-60")
+    step.inputs.update(mode="坐标", action="移动", x="142", y="32", move_ms="0.1-0.2")
     outputs = []
     for _ in range(2):
         events = []

@@ -2,7 +2,7 @@ import json
 
 import pytest
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from orbit.browser import proxy_options
 from orbit.environments import EnvironmentStore
@@ -18,6 +18,23 @@ from orbit.window import ProxyDialog
 ])
 def test_import(text, expected):
     assert Proxy.parse(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "proxy.test:1080:user:pass", "user:pass:proxy.test:1080",
+    "proxy.test:1080@user:pass", "user:pass@proxy.test:1080",
+    "user|pass|proxy.test|1080", "proxy.test, 1080, user, pass",
+    "user pass proxy.test 1080", "proxy.test:1080 user:pass",
+    "socks5://user:pass@proxy.test:1080", "user:pass|proxy.test:1080",
+])
+def test_import_order(text):
+    assert Proxy.parse(text) == Proxy("socks5", "proxy.test", 1080, "user", "pass")
+
+
+def test_ambiguous_import():
+    with pytest.raises(ValueError, match="无法区分"):
+        Proxy.parse("a:1080:b:3128")
+    assert Proxy.parse("user:1234:proxy.test:1080").password == "1234"
 
 
 @pytest.mark.parametrize("text", ["ftp://domain:123", "a:0", "a:99999", "1.2.3.256:443", "a:80/path", "u@a:80"])
@@ -63,15 +80,15 @@ def test_proxy_dialog(qtbot, monkeypatch):
         return result
 
     monkeypatch.setattr("orbit.window.check_exit", check)
-    dialog = ProxyDialog(None, None)
+    saved = []
+    dialog = ProxyDialog(None, None, lambda proxy, info: saved.append(proxy))
     qtbot.addWidget(dialog)
     dialog.show()
     assert dialog.protocol.currentText() == "SOCKS5"
-    dialog.raw.setText("https://u:p@localhost:1080")
-    dialog.import_proxy()
-    assert dialog.protocol.currentText() == "HTTPS" and dialog.host.text() == "localhost"
-    assert dialog.port.text() == "1080" and dialog.password.text() == "p"
-    assert not dialog.raw.text()
+    QApplication.clipboard().setText("https://u:p@localhost:1080")
+    next(b for b in dialog.findChildren(QPushButton) if b.text() == "导入").click()
+    assert dialog.raw.text() == "https://u:p@localhost:1080"
+    assert dialog.protocol.currentText() == "SOCKS5" and not dialog.host.text()
     labels = []
 
     def dismiss():
@@ -86,14 +103,19 @@ def test_proxy_dialog(qtbot, monkeypatch):
     dialog.begin("测试")
     qtbot.waitUntil(lambda: bool(labels))
     assert {result.status, result.ip, result.location, "15 ms"} <= set(labels)
+    assert not dialog.host.text() and dialog.raw.text()
     dialog.begin("保存")
+    assert dialog.protocol.currentText() == "HTTPS" and dialog.host.text() == "localhost"
+    assert dialog.port.text() == "1080" and dialog.password.text() == "p"
+    assert not dialog.raw.text()
     qtbot.waitUntil(lambda: not dialog.isVisible())
-    assert seen == [dialog.proxy, dialog.proxy]
+    assert seen == [saved[0], saved[0]]
 
 
 def test_failed_save_and_reset(qtbot, monkeypatch):
     proxy = Proxy.parse("http://domain.test:8080")
-    dialog = ProxyDialog(None, proxy)
+    saved = []
+    dialog = ProxyDialog(None, proxy, lambda p, info: saved.append((p, info)))
     qtbot.addWidget(dialog)
     dialog.show()
     assert dialog.protocol.currentText() == "HTTP"
@@ -104,9 +126,32 @@ def test_failed_save_and_reset(qtbot, monkeypatch):
     dialog.begin("保存")
     qtbot.waitUntil(lambda: bool(results))
     assert results[0].status == "认证失败" and dialog.isVisible()
+    dialog.raw.setText("pending")
     dialog.begin("重置")
+    assert dialog.isVisible() and dialog.check is None and not saved
+    assert dialog.protocol.currentText() == "SOCKS5"
+    assert not any(edit.text() for edit in (dialog.raw, dialog.host, dialog.port, dialog.username, dialog.password))
+    dialog.begin("保存")
     qtbot.waitUntil(lambda: not dialog.isVisible())
-    assert dialog.proxy is None and dialog.exit_info == direct
+    assert saved == [(None, direct)]
+
+
+def test_import_before_save(qtbot, monkeypatch):
+    dialog = ProxyDialog(None, Proxy.parse("http://old.test:3128"), lambda p, info: None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.raw.setText("https://alice:pass:new.test:8080")
+    seen = []
+
+    def check(proxy):
+        seen.append(proxy)
+        return ExitInfo("正常", 30, "192.0.2.1", "France", "FR", "fr-FR", "Europe/Paris")
+
+    monkeypatch.setattr("orbit.window.check_exit", check)
+    dialog.begin("保存")
+    assert (dialog.host.text(), dialog.port.text(), dialog.protocol.currentText()) == ("new.test", "8080", "HTTPS")
+    qtbot.waitUntil(lambda: not dialog.isVisible())
+    assert seen == [Proxy("https", "new.test", 8080, "alice", "pass")]
 
 
 @pytest.mark.parametrize("code, status", [(28, "超时"), (7, "连接失败")])

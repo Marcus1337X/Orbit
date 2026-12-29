@@ -105,7 +105,7 @@ def test_proxy_browser_exit(kernel, tmp_path, scheme, auth, monkeypatch):
 
     async def run():
         connections = []
-        async with asyncio.timeout(45), await asyncio.start_server(
+        async with asyncio.timeout(25), await asyncio.start_server(
             lambda r, w: tunnel(r, w, scheme, auth, connections), "127.0.0.1", 0, ssl=tls,
             ssl_shutdown_timeout=2 if tls else None, ssl_handshake_timeout=5 if tls else None,
         ) as server:

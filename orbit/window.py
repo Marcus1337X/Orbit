@@ -182,8 +182,9 @@ class ProxyCheck(QThread):
 
 
 class ProxyDialog(QDialog):
-    def __init__(self, parent, proxy: Proxy | None):
+    def __init__(self, parent, proxy: Proxy | None, save):
         super().__init__(parent)
+        self.save = save
         self.setWindowTitle("代理配置")
         self.check = None
         layout = QVBoxLayout(self)
@@ -200,13 +201,12 @@ class ProxyDialog(QDialog):
         form.addLayout(source)
         self.raw = QLineEdit()
         self.raw.setEchoMode(QLineEdit.EchoMode.Password)
-        self.raw.returnPressed.connect(self.import_proxy)
         source.addWidget(self.raw, 1)
         action = QPushButton("导入")
         action.setIcon(icon("copy"))
         action.setFixedHeight(self.raw.sizeHint().height())
         action.setAutoDefault(False)
-        action.clicked.connect(self.import_proxy)
+        action.clicked.connect(lambda: self.raw.setText(QApplication.clipboard().text().strip()))
         source.addWidget(action)
         form.addWidget(QLabel("代理协议", objectName="fieldLabel"))
         self.protocol = QComboBox()
@@ -243,24 +243,26 @@ class ProxyDialog(QDialog):
         self.password.setText(proxy.password)
         self.raw.clear()
 
-    def import_proxy(self):
-        try:
-            self.fill(Proxy.parse(self.raw.text() or QApplication.clipboard().text(), self.protocol.currentData()))
-            return True
-        except ValueError:
-            QMessageBox.warning(self, "代理配置", "请检查代理信息")
-            return False
-
     def begin(self, verb):
+        fields = (self.raw, self.host, self.port, self.username, self.password)
+        if verb == "重置":
+            for edit in fields:
+                edit.clear()
+            self.protocol.setCurrentIndex(0)
+            return
         proxy = None
-        if verb != "重置":
-            if self.raw.text() and not self.import_proxy():
-                return
+        if any(edit.text() for edit in fields):
             try:
-                proxy = Proxy(self.protocol.currentData(), self.host.text(), int(self.port.text()),
-                              self.username.text(), self.password.text())
-            except ValueError:
-                QMessageBox.warning(self, "代理配置", "请检查代理信息")
+                if self.raw.text():
+                    proxy = Proxy.parse(self.raw.text(), self.protocol.currentData())
+                    if verb == "保存":
+                        self.fill(proxy)
+                else:
+                    proxy = Proxy(self.protocol.currentData(), self.host.text(), int(self.port.text()),
+                                  self.username.text(), self.password.text())
+            except ValueError as error:
+                message = str(error) if str(error).startswith("无法区分") else "请检查代理信息"
+                QMessageBox.warning(self, "代理配置", message)
                 return
         self.verb = verb
         self.body.setEnabled(False)
@@ -276,14 +278,19 @@ class ProxyDialog(QDialog):
     def checked(self):
         self.body.setEnabled(True)
         self.unsetCursor()
-        self.exit_info = self.check.result
-        self.proxy = self.check.proxy
+        result = self.check.result
+        proxy = self.check.proxy
         self.check.deleteLater()
         self.check = None
-        if self.verb != "测试" and self.exit_info.status == "正常":
+        if self.verb == "保存" and result.status == "正常":
+            try:
+                self.save(proxy, result)
+            except Exception as error:
+                QMessageBox.warning(self, "代理配置", f"保存失败。{error}")
+                return
             self.accept()
             return
-        self.show_result(self.exit_info)
+        self.show_result(result)
 
     def show_result(self, result):
         popup = QDialog(self)
@@ -803,10 +810,10 @@ class MainWindow(QMainWindow):
         if not env or self.state(env) not in ("stopped", "exited"):
             return
         try:
-            dialog = ProxyDialog(self, self.store.proxy(env.id))
+            dialog = ProxyDialog(self, self.store.proxy(env.id),
+                                 lambda proxy, result: self.store.save_proxy(env.id, proxy, result))
             try:
                 if dialog.exec():
-                    self.store.save_proxy(env.id, dialog.proxy, dialog.exit_info)
                     self.reload(env.id)
             finally:
                 dialog.deleteLater()

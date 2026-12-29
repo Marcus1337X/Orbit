@@ -25,10 +25,15 @@ jobs:
           persist-credentials: false
       - name: 安装并校验 Chromix 和 uv
         run: ./Build-Orbit.ps1
-      - name: 真实内核测试
+      - name: 代理协议测试
         run: |
           $uv = Join-Path $env:LOCALAPPDATA 'Orbit\runtime\uv-0.14.0\uv.exe'
-          & $uv run --locked --python 3.12 python -m pytest -v --tb=short -o faulthandler_timeout=50 tests/test_proxy_browser.py tests/test_browser.py
+          & $uv run --locked --python 3.12 python -m pytest -v --tb=short -o faulthandler_timeout=15 tests/test_proxy_browser.py
+      - name: 真实内核测试
+        if: success() || failure()
+        run: |
+          $uv = Join-Path $env:LOCALAPPDATA 'Orbit\runtime\uv-0.14.0\uv.exe'
+          & $uv run --locked --python 3.12 python -m pytest -v --tb=short tests/test_browser.py
       - name: 窗口及其他回归测试
         if: success() || failure()
         run: |

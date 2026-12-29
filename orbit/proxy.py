@@ -5,13 +5,15 @@ import subprocess
 from dataclasses import dataclass, field
 from ipaddress import ip_address
 from time import monotonic
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from langcodes import Language
 
 
 REGION_URL = "https://ipwho.is/?fields=success,ip,country,country_code,region,timezone.id"
 PROTOCOLS = ("socks5", "http", "https")
+ENDPOINT = r"(?P<host>\[[^\]]+\]|[^:\s@,;|/]+):(?P<port>\d{1,5})"
+AUTH = r"(?P<user>[^:]+):(?P<password>.+)"
 
 
 @dataclass(frozen=True)
@@ -54,17 +56,45 @@ class Proxy:
     @classmethod
     def parse(cls, text: str, default=PROTOCOLS[0]):
         text = text.strip()
-        scheme, sep, address = text.partition("://")
-        if not sep:
-            scheme, address = default, text
-        parts = re.fullmatch(r"(\[[^\]]+\]|[^:@]+):(\d+):([^:]+):(.+)", address)
-        if parts:
-            host, port, user, password = parts.groups()
-            return cls(scheme.lower(), host, int(port), user, password)
-        url = urlsplit(f"{scheme}://{address}")
-        if not url.hostname or not url.port or url.path not in ("", "/") or url.query or url.fragment:
-            raise ValueError("请检查代理信息")
-        return cls(url.scheme, url.hostname, url.port, unquote(url.username or ""), unquote(url.password or ""))
+        if "\n" in text or "\r" in text:
+            raise ValueError("一次只能导入一个代理")
+        prefix = re.match(r"(?i)^(https?|socks5h?)(?:://|[\s,;|]+)", text)
+        scheme = default
+        if prefix:
+            scheme = prefix[1].lower().replace("socks5h", "socks5")
+            text = text[prefix.end():].strip()
+        elif "://" in text:
+            raise ValueError("不支持的代理协议")
+
+        separator = r"\s*[,;|]\s*|\s+"
+        fields = re.split(separator, text)
+        if len(fields) in (2, 4) and all(":" not in part or part.startswith("[") for part in fields):
+            text = ":".join(fields)
+        endpoint = re.fullmatch(ENDPOINT + "/?", text)
+        if endpoint:
+            return cls(scheme, endpoint["host"], int(endpoint["port"]))
+        for divider in (r"\s*@\s*", f"(?:{separator})", ":"):
+            first = re.fullmatch(ENDPOINT + divider + AUTH, text)
+            last = re.fullmatch(AUTH + divider + ENDPOINT + "/?", text)
+            if not first and not last:
+                continue
+            if first and last:
+                if prefix and "://" in prefix[0] and "@" in text:
+                    first = None
+                elif looks_like_host(first["host"]) == looks_like_host(last["host"]):
+                    raise ValueError("无法区分地址和账号，请使用 协议://账号:密码@地址:端口")
+                elif looks_like_host(last["host"]):
+                    first = None
+            match = first or last
+            user, password = match["user"], match["password"]
+            if "@" in divider:
+                user, password = unquote(user), unquote(password)
+            return cls(scheme, match["host"], int(match["port"]), user, password)
+        raise ValueError("请检查代理信息")
+
+
+def looks_like_host(value):
+    return "." in value or value.startswith("[") or value.lower() == "localhost"
 
 
 @dataclass(frozen=True)

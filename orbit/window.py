@@ -21,7 +21,7 @@ COUNTRIES = json.loads((ART / "regions.json").read_text(encoding="utf-8"))
 
 
 @lru_cache
-def icon(name: str, color: str = "#586884") -> QIcon:
+def icon(name: str, color: str = "#475569") -> QIcon:
     source = (ART / "lucide" / f"{name}.svg").read_bytes()
     renderer = QSvgRenderer(source.replace(b"currentColor", color.encode()))
     pixmap = QPixmap(64, 64)
@@ -69,7 +69,7 @@ class TitleBar(QFrame):
         bar.setSpacing(0)
         main = isinstance(window, QMainWindow)
         mark = QLabel()
-        mark.setPixmap(icon(symbol, "#5956de").pixmap(25 if main else 19))
+        mark.setPixmap(icon(symbol, "#475569").pixmap(25 if main else 19))
         bar.addWidget(mark)
         bar.addSpacing(8)
         bar.addWidget(QLabel(window.windowTitle(), objectName="brand"), 1)
@@ -120,7 +120,7 @@ class EnvironmentDialog(QDialog):
         self.modes = []
         for headless, symbol in ((False, "eye"), (True, "eye-off")):
             option = QPushButton(mode_name(headless), objectName="mode")
-            option.setIcon(icon(symbol, "#5956de"))
+            option.setIcon(icon(symbol, "#475569"))
             option.setCheckable(True)
             option.setAutoExclusive(True)
             option.setAutoDefault(False)
@@ -156,8 +156,7 @@ class EnvironmentDialog(QDialog):
         form.addSpacing(14)
         form.addWidget(buttons)
         self.setFixedSize(368, self.sizeHint().height())
-        self.name.setFocus()
-        self.name.selectAll()
+        save.setFocus()
 
     def values(self) -> tuple[str, bool, str, str]:
         locale, timezone = self.region.currentData() if self.region else ("auto", "auto")
@@ -192,9 +191,9 @@ class DetailTable(QTableWidget):
         self.clearSpans()
         self.setRowCount(0)
         icons = {
-            "系统": ("app-window", "#6254df"), "显示": ("monitor", "#2675cf"),
+            "系统": ("app-window", "#475569"), "显示": ("monitor", "#2675cf"),
             "硬件": ("cpu", "#b96313"), "区域": ("globe", "#098e73"),
-            "基础信息": ("info", "#6254df"), "Chromix 参数": ("settings", "#6254df"),
+            "基础信息": ("info", "#475569"), "Chromix 参数": ("settings", "#475569"),
         }
         for title, rows in groups:
             first = self.rowCount()
@@ -203,7 +202,7 @@ class DetailTable(QTableWidget):
                 self.insertRow(row)
                 caption = QTableWidgetItem(label)
                 caption.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-                caption.setForeground(QColor("#617089"))
+                caption.setForeground(QColor("#526071"))
                 font = self.font()
                 font.setPixelSize(14)
                 caption.setFont(font)
@@ -291,7 +290,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(shell)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.setWindowIcon(icon("orbit", "#5956de"))
+        self.setWindowIcon(icon("orbit", "#475569"))
         layout.addWidget(TitleBar(self))
         self.flags = QPixmap(str(ART / "flags.png"))
         split = QHBoxLayout()
@@ -392,7 +391,7 @@ class MainWindow(QMainWindow):
         toolbar.addStretch()
         nav.addWidget(self.reading_state)
         self.edit_button = QPushButton("编辑")
-        self.edit_button.setIcon(icon("square-pen", "#586884"))
+        self.edit_button.setIcon(icon("square-pen", "#475569"))
         self.edit_button.clicked.connect(self.edit_environment)
         self.stop_button = QPushButton("停止", objectName="stop")
         self.stop_button.setIcon(icon("square", "#c73753"))

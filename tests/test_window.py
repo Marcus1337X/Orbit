@@ -40,12 +40,14 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
         def create():
             dialog = QApplication.activeModalWidget()
             default_name = dialog.name.text()
+            name_active = dialog.focusWidget() is dialog.name or dialog.name.hasSelectedText()
             dialog.name.setText("可复制的环境")
             dialog.modes[1].click()
             dialog.accept()
             assert dialog.region is None
             assert dialog.minimumSize() == dialog.maximumSize()
             assert default_name == "环境 01"
+            assert not name_active
             assert [button.text() for button in dialog.modes] == ["有头", "无头"]
 
         QTimer.singleShot(0, create)

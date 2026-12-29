@@ -121,7 +121,7 @@ class Browsers:
         self.starting: set[int] = set()
         self.stopping: set[int] = set()
 
-    async def start(self, env: Environment) -> dict:
+    async def start(self, env: Environment, *, generate: bool = False) -> dict:
         if env.id in self.contexts or env.id in self.starting:
             raise RuntimeError("该环境已启动或正在启动。")
         self.starting.add(env.id)
@@ -135,11 +135,12 @@ class Browsers:
             context = await self.driver.chromium.launch_persistent_context(
                 user_data_dir=profile,
                 executable_path=self.kernel,
-                headless=bool(env.headless),
+                headless=generate or bool(env.headless),
                 no_viewport=True,
                 chromium_sandbox=True,
-                ignore_default_args=["--disable-blink-features=AutomationControlled"],
+                ignore_default_args=["--disable-blink-features=AutomationControlled", "about:blank"],
                 args=[
+                    "--restore-last-session",
                     f"--lang={locale}",
                     "--use-angle=swiftshader",
                     f"--fingerprint={env.seed}",
@@ -150,6 +151,10 @@ class Browsers:
                 timeout=25_000,
             )
             try:
+                if not generate and len(context.pages) == 1:
+                    page = context.pages[0]
+                    if page.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page-third-party/"):
+                        await page.evaluate("location.replace('https://www.google.com/')")
                 values = await read_fingerprint(context, setup_search)
                 values["exitCountry"] = locale.split("-")[1]
                 if not context.browser.is_connected():

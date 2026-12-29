@@ -1,5 +1,4 @@
 import asyncio
-from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -51,7 +50,7 @@ class BrowserWorker(QThread):
         try:
             if action in ("generate", "start"):
                 generate = action == "generate"
-                values = await self.browsers.start(replace(env, headless=True) if generate else env)
+                values = await self.browsers.start(env, generate=generate)
                 if generate:
                     await self.browsers.stop(env.id)
                 try:

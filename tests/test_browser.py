@@ -12,6 +12,33 @@ from orbit.environments import EnvironmentStore
 from conftest import browser_pids, local_origin
 
 
+def test_google_start_and_tab_restore(kernel, tmp_path):
+    async def run(origin):
+        store = EnvironmentStore(tmp_path)
+        store.create("恢复标签页", False)
+        env = store.list()[0]
+        browsers = Browsers(kernel, store, lambda _: None)
+        try:
+            await browsers.start(env, generate=True)
+            await browsers.stop(env.id)
+            await browsers.start(env)
+            context = browsers.contexts[env.id]
+            page, = context.pages
+            await page.wait_for_url("https://www.google.com/**", wait_until="commit", timeout=10000)
+            await page.goto(origin + "/first")
+            other = await context.new_page()
+            await other.goto(origin + "/second")
+            await browsers.stop(env.id)
+            await browsers.start(env)
+            pages = browsers.contexts[env.id].pages
+            assert sorted(page.url for page in pages) == [origin + "/first", origin + "/second"]
+        finally:
+            await browsers.close()
+
+    with local_origin() as origin:
+        asyncio.run(run(origin))
+
+
 def test_default_region_follows_exit_on_restart(kernel, tmp_path):
     async def run():
         store = EnvironmentStore(tmp_path)

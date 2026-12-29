@@ -66,7 +66,8 @@ async def browser_action(run, action, **values):
         page = context.pages[min(index, len(context.pages) - 1)]
     elif action in ("刷新", "前进", "后退"):
         navigate = {"刷新": page.reload, "前进": page.go_forward, "后退": page.go_back}[action]
-        await navigate(wait_until="domcontentloaded", timeout=0)
+        # 从前进后退缓存恢复的文档不会再次发送 DOMContentLoaded。
+        await navigate(wait_until="commit" if action != "刷新" else "domcontentloaded", timeout=0)
         return page.url
     elif action == "获取标题":
         return await page.title()

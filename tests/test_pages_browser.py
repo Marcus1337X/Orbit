@@ -23,6 +23,7 @@ def test_browser_actions(kernel, tmp_path):
 
         def add(action, output="", **values):
             step = Step.new("browser")
+            step.name = action
             step.inputs.update(action=action, **values)
             step.output = output
             flow.steps.append(step)

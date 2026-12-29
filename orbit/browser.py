@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 import os
 from pathlib import Path
@@ -134,55 +133,34 @@ async def read_fingerprint(context: BrowserContext, setup_search: bool, rename: 
         finally:
             await page.close()
 
-    # 内部页和文件页使用界面语言包。用浏览器内存中的普通网页测量实际网页值。
+    # 隐藏页面不占用标签栏，断开调试会话时由内核销毁。
     session = await context.browser.new_browser_cdp_session()
     try:
         target = await session.send("Target.createTarget", {
-            "url": "about:blank", "hidden": True, "background": True,
+            "url": "chrome://version/",
+            "hidden": True, "background": True,
         })
         attached = await session.send("Target.attachToTarget", {"targetId": target["targetId"]})
-        session_id = attached["sessionId"]
-        replies = {}
-        loop = asyncio.get_running_loop()
-        request = loop.create_future()
-        loaded = asyncio.Event()
+        response = asyncio.get_running_loop().create_future()
 
         def receive(event):
-            if event["sessionId"] != session_id:
-                return
-            message = json.loads(event["message"])
-            if message.get("method") == "Fetch.requestPaused" and not request.done():
-                request.set_result(message["params"]["requestId"])
-            elif message.get("method") == "Page.loadEventFired":
-                loaded.set()
-            elif message.get("id") in replies:
-                replies[message["id"]].set_result(message)
-
-        async def send(method, **params):
-            key = len(replies) + 1
-            replies[key] = loop.create_future()
-            await session.send("Target.sendMessageToTarget", {
-                "sessionId": session_id,
-                "message": json.dumps({"id": key, "method": method, "params": params}),
-            })
-            message = await replies[key]
-            if "error" in message:
-                raise RuntimeError(message["error"]["message"])
-            return message["result"]
+            if event["sessionId"] == attached["sessionId"] and not response.done():
+                message = json.loads(event["message"])
+                if message.get("id") == 1:
+                    response.set_result(message)
 
         session.on("Target.receivedMessageFromTarget", receive)
-        async with asyncio.timeout(25):
-            await send("Page.enable")
-            url = "https://orbit.invalid/"
-            await send("Fetch.enable", patterns=[{"urlPattern": url}])
-            loaded.clear()
-            async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(send("Page.navigate", url=url))
-                await send("Fetch.fulfillRequest", requestId=await request, responseCode=200,
-                           responseHeaders=[{"name": "Content-Type", "value": "text/html"}],
-                           body=base64.b64encode(b'<!doctype html><link rel="icon" href="data:,">').decode())
-            await loaded.wait()
-            result = await send("Runtime.evaluate", expression=f"({PROBE_SCRIPT})()", returnByValue=True)
+        await session.send("Target.sendMessageToTarget", {
+            "sessionId": attached["sessionId"],
+            "message": json.dumps({
+                "id": 1, "method": "Runtime.evaluate",
+                "params": {"expression": f"({PROBE_SCRIPT})()", "returnByValue": True},
+            }),
+        })
+        message = await asyncio.wait_for(response, timeout=25)
+        if "error" in message:
+            raise RuntimeError(message["error"]["message"])
+        result = message["result"]
         if "exceptionDetails" in result:
             raise RuntimeError(result["result"]["description"])
         values = result["result"]["value"]
@@ -245,6 +223,7 @@ class Browsers:
                     "--disable-sync",
                     *(["--headless", "--hide-scrollbars", "--mute-audio"] if headless else []),
                     f"--lang={locale}",
+                    f"--accept-lang={locale}",
                     "--use-angle=swiftshader",
                     f"--fingerprint={env.seed}",
                     f"--fingerprint-platform={env.platform}",
@@ -260,14 +239,18 @@ class Browsers:
                 page = context.pages[0] if context.pages else await context.wait_for_event(
                     "page", timeout=START_TIMEOUT_MS,
                 )
-                # 隐藏目标没有窗口缩放比例，从实际标签页读取。
-                pixel_ratio = await page.evaluate("window.devicePixelRatio", isolated_context=True)
+                # 隐藏目标使用浏览器界面语言包，缩放比例和语言以实际标签页为准。
+                tab = await page.evaluate("""() => ({
+                    pixelRatio: window.devicePixelRatio,
+                    language: navigator.language,
+                    region: new Intl.Locale(navigator.language).region
+                })""", isolated_context=False)
                 values = await read_fingerprint(context, setup_search, rename)
                 # 首次设置默认搜索引擎期间，保留原始新标签页，避免与首页导航同时进行。
                 if not generate and not workflow and len(context.pages) == 1:
                     if page.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page-third-party/"):
                         await page.evaluate("location.replace('https://www.google.com/')")
-                values["pixelRatio"] = pixel_ratio
+                values.update(tab)
                 values["exitCountry"] = locale.split("-")[1]
                 if not context.browser.is_connected():
                     raise RuntimeError("浏览器在启动时退出。")

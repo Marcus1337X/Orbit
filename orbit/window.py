@@ -58,25 +58,68 @@ def mode_name(headless: bool) -> str:
     return "无头" if headless else "有头"
 
 
+class TitleBar(QFrame):
+    def __init__(self, window):
+        super().__init__(window, objectName="titleBar")
+        window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setFixedHeight(40)
+        bar = QHBoxLayout(self)
+        bar.setContentsMargins(14, 0, 0, 0)
+        bar.setSpacing(0)
+        main = isinstance(window, QMainWindow)
+        if main:
+            mark = QLabel()
+            mark.setPixmap(window.windowIcon().pixmap(30, 30))
+            bar.addWidget(mark)
+            bar.addSpacing(7)
+        bar.addWidget(QLabel(window.windowTitle(), objectName="brand"), 1)
+        if main:
+            self.add_button(bar, "minimize", "最小化", "\ue921", window.showMinimized)
+        self.add_button(bar, "closeWindow", "关闭", "\ue8bb", window.close)
+
+    def add_button(self, bar, name, title, glyph, action):
+        button = QPushButton(glyph, objectName=name)
+        button.setAutoDefault(False)
+        button.setFixedSize(46, 40)
+        button.setAccessibleName(title)
+        button.setToolTip(title)
+        button.clicked.connect(action)
+        bar.addWidget(button)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.window().windowHandle().startSystemMove()
+        else:
+            super().mousePressEvent(event)
+
+
 class EnvironmentDialog(QDialog):
     def __init__(self, parent, env: Environment | None = None):
         super().__init__(parent)
         self.setWindowTitle("编辑环境" if env else "添加环境")
-        self.setMinimumWidth(420)
-        form = QFormLayout(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(TitleBar(self))
+        form = QFormLayout()
+        layout.addLayout(form)
         form.setContentsMargins(20, 18, 20, 18)
+        form.setHorizontalSpacing(14)
         form.setVerticalSpacing(12)
         self.name = QLineEdit(env.name if env else "")
         self.name.setPlaceholderText("输入环境名称")
         self.name.setMaxLength(80)
         self.mode = QComboBox()
-        self.mode.addItem("有头（显示浏览器窗口）", False)
-        self.mode.addItem("无头（后台运行）", True)
-        self.region = QComboBox()
-        for label, locale, timezone in REGIONS:
-            self.region.addItem(label, (locale, timezone))
+        self.mode.addItem("有头", False)
+        self.mode.addItem("无头", True)
+        form.addRow("名称", self.name)
+        form.addRow("运行方式", self.mode)
+        self.region = None
         if env:
             self.mode.setCurrentIndex(int(env.headless))
+            self.region = QComboBox()
+            for label, locale, timezone in REGIONS:
+                self.region.addItem(label, (locale, timezone))
             index = next((
                 index for index, (_, locale, timezone) in enumerate(REGIONS)
                 if (locale, timezone) == (env.locale, env.timezone)
@@ -85,9 +128,7 @@ class EnvironmentDialog(QDialog):
                 self.region.addItem(f"{env.locale} / {env.timezone}", (env.locale, env.timezone))
                 index = self.region.count() - 1
             self.region.setCurrentIndex(index)
-        form.addRow("名称", self.name)
-        form.addRow("运行模式", self.mode)
-        form.addRow("语言与时区", self.region)
+            form.addRow("语言与时区", self.region)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         save = buttons.button(QDialogButtonBox.StandardButton.Ok)
         save.setText("保存")
@@ -98,11 +139,12 @@ class EnvironmentDialog(QDialog):
         buttons.rejected.connect(self.reject)
         self.name.textChanged.connect(lambda text: save.setEnabled(bool(text.strip())))
         form.addRow(buttons)
+        self.setFixedSize(350, self.sizeHint().height())
         self.name.setFocus()
         self.name.selectAll()
 
     def values(self) -> tuple[str, bool, str, str]:
-        locale, timezone = self.region.currentData()
+        locale, timezone = self.region.currentData() if self.region else ("auto", "auto")
         return self.name.text().strip(), self.mode.currentData(), locale, timezone
 
 
@@ -214,8 +256,7 @@ class MainWindow(QMainWindow):
         self.observed: dict[int, dict] = {}
         self.closing = False
         self.setWindowTitle("Orbit")
-        self.resize(1100, 800)
-        self.setMinimumSize(820, 560)
+        self.setFixedSize(960, 680)
         self.worker = BrowserWorker(kernel, store, self)
         self.worker.changed.connect(self.browser_changed)
         self.worker.failed.connect(self.operation_failed)
@@ -232,6 +273,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         logo = orbit_logo()
         self.setWindowIcon(QIcon(logo))
+        layout.addWidget(TitleBar(self))
         self.flags = QPixmap(str(ART / "flags.png"))
         split = QHBoxLayout()
         split.setSpacing(0)
@@ -241,13 +283,6 @@ class MainWindow(QMainWindow):
         left = QVBoxLayout(sidebar)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
-        brand = QHBoxLayout()
-        brand.setContentsMargins(14, 17, 0, 17)
-        mark = QLabel()
-        mark.setPixmap(logo)
-        brand.addWidget(mark)
-        brand.addWidget(QLabel("Orbit", objectName="brand"), 1)
-        left.addLayout(brand)
         header = QFrame(objectName="listHeader")
         header.setFixedHeight(44)
         bar = QHBoxLayout(header)
@@ -451,13 +486,13 @@ class MainWindow(QMainWindow):
         else:
             self.reading_state.setText("启动后实测")
             self.actual.fill((
-                ("基础信息", (("环境名称", env.name), ("运行模式", mode_name(env.headless)))),
+                ("基础信息", (("环境名称", env.name), ("运行方式", mode_name(env.headless)))),
                 ("区域", (("地区设置", "自动跟随出口 IP" if env.locale == "auto" else env.locale),
                         ("系统时区", "启动时识别" if env.locale == "auto" else env.timezone))),
             ))
         self.config.fill((
             ("基础信息", (
-                ("环境编号", env.number), ("环境名称", env.name), ("运行模式", mode_name(env.headless)),
+                ("环境编号", env.number), ("环境名称", env.name), ("运行方式", mode_name(env.headless)),
                 ("指纹种子", env.seed), ("用户数据目录", str(self.store.profile(env.id))),
             )),
             ("Chromix 参数", (

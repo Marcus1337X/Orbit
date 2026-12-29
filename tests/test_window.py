@@ -40,28 +40,32 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
             dialog = QApplication.activeModalWidget()
             dialog.name.setText("可复制的环境")
             dialog.mode.setCurrentIndex(1)
-            default_region = dialog.region.currentData()
-            dialog.region.setCurrentText("英国")
             dialog.accept()
-            assert default_region == ("auto", "auto")
+            assert dialog.region is None
+            assert dialog.minimumSize() == dialog.maximumSize()
+            assert [dialog.mode.itemText(i) for i in range(dialog.mode.count())] == ["有头", "无头"]
 
         QTimer.singleShot(0, create)
         new_button = window.findChild(type(window.start_button), "newEnvironment")
         qtbot.mouseClick(new_button, Qt.MouseButton.LeftButton)
         assert window.name_label.text() == "可复制的环境"
         env = window.current()
-        assert (env.locale, env.timezone) == ("en-GB", "Europe/London")
+        assert window.minimumSize() == window.maximumSize()
+        assert (env.locale, env.timezone) == ("auto", "auto")
+        assert env.headless
 
         def edit():
             dialog = QApplication.activeModalWidget()
             original_region = dialog.region.currentData()
+            dialog.region.setCurrentText("英国")
             dialog.name.setText("已编辑")
             dialog.accept()
-            assert original_region == ("en-GB", "Europe/London")
+            assert original_region == ("auto", "auto")
 
         QTimer.singleShot(0, edit)
         qtbot.mouseClick(window.edit_button, Qt.MouseButton.LeftButton)
         assert window.current().name == "已编辑"
+        assert window.current().locale == "en-GB"
         assert window.current().seed == env.seed
 
         qtbot.mouseClick(window.start_button, Qt.MouseButton.LeftButton)

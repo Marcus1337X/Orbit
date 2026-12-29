@@ -1,7 +1,16 @@
 QWidget { color: #1c2740; font-size: 15px; }
 QMainWindow, QDialog, QMessageBox { background: #f5f7fc; }
 QFrame#sidebar { background: #192136; }
-QLabel#brand { color: #ffffff; font: 700 26px "Segoe UI"; }
+QFrame#titleBar { background: #192136; }
+QLabel#brand { color: #ffffff; font-size: 17px; font-weight: 600; }
+QPushButton#minimize, QPushButton#closeWindow {
+    font: 12px "Segoe MDL2 Assets"; color: #e2e7ff; background: transparent;
+    padding: 0; border: none; border-radius: 0;
+}
+QPushButton#minimize:hover { background: #404d70; color: white; }
+QPushButton#minimize:pressed { background: #56648b; }
+QPushButton#closeWindow:hover { background: #dc354e; color: white; }
+QPushButton#closeWindow:pressed { background: #ae1c35; }
 QLabel#listTitle, QLabel#count, QLabel#flag { color: #a6b3ce; font-size: 13px; }
 QLabel#count { background: #2a354e; border-radius: 9px; padding: 1px 7px; }
 QLabel#rowName { color: #f3f5ff; font-size: 15px; }

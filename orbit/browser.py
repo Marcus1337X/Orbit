@@ -52,9 +52,47 @@ PROBE_SCRIPT = """() => {
 }"""
 
 
-async def read_fingerprint(context: BrowserContext) -> dict:
+def needs_search_setup(profile: Path) -> bool:
+    preferences = profile / "Default" / "Secure Preferences"
+    if not preferences.is_file():
+        return True
+    data = json.loads(preferences.read_text(encoding="utf-8"))
+    provider = data.get("default_search_provider_data", {}).get("template_url_data", {})
+    return provider.get("keyword") in (None, "", "nosearch")
+
+
+# 使用随包 Chromix 设置页的接口，让浏览器自行保存搜索引擎。
+SETUP_SEARCH = """async () => {
+    const {SearchEnginesBrowserProxyImpl, ChoiceMadeLocation} = await import('chrome://settings/settings.js');
+    const settings = SearchEnginesBrowserProxyImpl.getInstance();
+    const list = async () => Object.values(await settings.getSearchEnginesList()).flat();
+    const engines = await list();
+    const current = engines.find(engine => engine.default);
+    if (current && current.keyword !== 'nosearch') return;
+
+    const url = 'https://www.google.com/search?q=%s';
+    let google = engines.find(engine => engine.url === url);
+    if (!google) {
+        const keyword = engines.some(engine => engine.keyword === 'google.com') ? 'google.com/search' : 'google.com';
+        settings.searchEngineEditStarted(null);
+        settings.searchEngineEditCompleted('Google', keyword, url, '');
+        google = (await list()).find(engine => engine.url === url);
+    }
+    if (!google) throw new Error('添加 Google 搜索失败');
+    settings.setDefaultSearchEngine(google.id, ChoiceMadeLocation.SEARCH_ENGINE_SETTINGS, null);
+    if (!(await list()).some(engine => engine.id === google.id && engine.default)) {
+        throw new Error('设置默认搜索引擎失败');
+    }
+}"""
+
+
+async def read_fingerprint(context: BrowserContext, setup_search: bool) -> dict:
     page = await context.new_page()
     try:
+        if setup_search:
+            async with asyncio.timeout(25):
+                await page.goto("chrome://settings/searchEngines", wait_until="commit")
+                await page.evaluate(SETUP_SEARCH, isolated_context=False)
         # 安全上下文可读取设备内存和系统信息。页面由 Patchright 直接响应。
         await page.route(PROBE_URL, lambda route: route.fulfill(
             content_type="text/html", body="<!doctype html><title>Orbit</title>"
@@ -89,17 +127,21 @@ class Browsers:
         self.starting.add(env.id)
         try:
             locale, timezone = await asyncio.to_thread(exit_region)
+            profile = self.store.profile(env.id)
+            setup_search = await asyncio.to_thread(needs_search_setup, profile)
             async with self.driver_lock:
                 if self.driver is None:
                     self.driver = await async_playwright().start()
             context = await self.driver.chromium.launch_persistent_context(
-                user_data_dir=self.store.profile(env.id),
+                user_data_dir=profile,
                 executable_path=self.kernel,
                 headless=bool(env.headless),
                 no_viewport=True,
+                chromium_sandbox=True,
+                ignore_default_args=["--disable-blink-features=AutomationControlled"],
                 args=[
+                    f"--lang={locale}",
                     "--use-angle=swiftshader",
-                    "--enable-unsafe-swiftshader",
                     f"--fingerprint={env.seed}",
                     f"--fingerprint-platform={env.platform}",
                     f"--fingerprint-locale={locale}",
@@ -108,7 +150,7 @@ class Browsers:
                 timeout=25_000,
             )
             try:
-                values = await read_fingerprint(context)
+                values = await read_fingerprint(context, setup_search)
                 values["exitCountry"] = locale.split("-")[1]
                 if not context.browser.is_connected():
                     raise RuntimeError("浏览器在启动时退出。")

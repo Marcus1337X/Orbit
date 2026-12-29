@@ -6,7 +6,7 @@ from time import monotonic
 
 import pytest
 
-from orbit.browser import Browsers, exit_region
+from orbit.browser import Browsers, exit_region, needs_search_setup
 from orbit.environments import EnvironmentStore
 
 from conftest import browser_pids, local_origin
@@ -24,7 +24,17 @@ def test_default_region_follows_exit_on_restart(kernel, tmp_path):
                 result = await browsers.start(env)
                 assert (result["language"], result["timezone"]) == (locale, zone)
                 assert result["region"] == result["exitCountry"] == locale.split("-")[1]
+                page = browsers.contexts[env.id].pages[0]
+                await page.goto("chrome://settings/searchEngines", wait_until="commit")
+                language, provider = await page.evaluate("""async () => {
+                    const {sendWithPromise} = await import('chrome://resources/js/cr.js');
+                    const engines = await sendWithPromise('getSearchEnginesList');
+                    return [document.documentElement.lang, engines.defaults.find(e => e.default).url];
+                }""", isolated_context=False)
+                assert language.split("-")[0] == locale.split("-")[0]
+                assert provider == "https://www.google.com/search?q=%s"
                 await browsers.stop(env.id)
+                assert not needs_search_setup(store.profile(env.id))
         finally:
             await browsers.close()
 
@@ -64,6 +74,10 @@ def test_native_fingerprint_on_cpu(kernel, tmp_path, headless):
                 await browsers.start(env)
             context = browsers.contexts[env.id]
             page = context.pages[0]
+            await page.goto("chrome://version/")
+            arguments = (await page.locator("#command_line").inner_text()).split()
+            assert "--no-sandbox" not in arguments
+            assert "--disable-blink-features=AutomationControlled" not in arguments
             await page.goto(origin)
             independent = await page.evaluate("""() => {
                 const canvas = document.createElement('canvas');

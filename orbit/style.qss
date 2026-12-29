@@ -25,8 +25,9 @@ QLabel#heading { font-size: 16px; font-weight: 700; }
 QLabel#muted, QStatusBar, QLabel#caption { color: #596574; font-size: 13px; }
 QLabel#caption { font-size: 15px; font-weight: 600; }
 QLabel#value { font-size: 15px; }
-QLabel#status { color: #596574; background: #e8ebef; border-radius: 12px; padding: 4px 10px; font-size: 13px; }
-QLabel#status[running="true"] { color: #087c60; background: #d4f5e9; }
+QFrame#runMode { background: #e2e8f0; border: 1px solid #cbd5e1; border-radius: 8px; }
+QFrame#runMode QLabel { color: #475569; font-size: 14px; }
+QFrame#footer QPushButton { padding: 0; }
 QLabel#empty { color: #596574; }
 QFrame#summary, QFrame#listHeader { background: #f2f4f7; border-bottom: 1px solid #dde2e8; }
 QFrame#footer { background: #f2f4f7; border-top: 1px solid #dde2e8; }

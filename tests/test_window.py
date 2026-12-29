@@ -104,8 +104,17 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
             dialog.name.setText("已编辑")
             dialog.accept()
 
-        QTimer.singleShot(0, edit)
-        qtbot.mouseClick(window.edit_button, Qt.MouseButton.LeftButton)
+        assert window.mode_label.text() == ("无头" if headless else "有头")
+        assert window.start_button.isVisible() and window.stop_button.isHidden()
+
+        def choose_edit():
+            menu = QApplication.activePopupWidget()
+            action = next(action for action in menu.actions() if action.text() == "编辑")
+            QTimer.singleShot(0, edit)
+            qtbot.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+
+        QTimer.singleShot(0, choose_edit)
+        window.environment_menu(window.env_list.visualItemRect(window.env_list.currentItem()).center())
         assert window.current().name == "已编辑"
         assert window.observed[env.id] == snapshot
         assert window.current().seed == env.seed
@@ -115,6 +124,7 @@ def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_
         ticked = []
         QTimer.singleShot(0, lambda: ticked.append(True))
         qtbot.waitUntil(lambda: window.stop_button.isEnabled(), timeout=40_000)
+        assert window.stop_button.isVisible() and window.start_button.isHidden()
         assert ticked
 
         values = window.observed[env.id]

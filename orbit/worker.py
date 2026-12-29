@@ -127,6 +127,7 @@ class BrowserWorker(QThread):
         try:
             if run.stop_reason:
                 raise asyncio.CancelledError
+            run.screenshots = self.store.database.parent / "screenshots"
             run.scripts = {k: code for k, (_, code) in FlowStore(self.store).scripts().items()}
             result = await run.execute(None)
         except asyncio.CancelledError:

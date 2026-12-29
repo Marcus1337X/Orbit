@@ -156,6 +156,10 @@ class Step:
     output: str = ""
     timeout: float = 30
     on_error: str = "stop"
+    breakpoint: bool = False
+    interval: float | None = None
+    retries: int = 0
+    screenshot: bool = True
     otherwise: bool = False
     children: list["Step"] = field(default_factory=list)
 
@@ -297,6 +301,7 @@ class RunEvent:
     step_id: str = ""
     name: str = ""
     time: str = field(default_factory=lambda: datetime.now().strftime("%H:%M:%S.%f")[:-3])
+    variables: dict | None = None
 
 
 class FlowRun:
@@ -314,6 +319,7 @@ class FlowRun:
         self.page = None
         self.pointer = (0, 0)
         self.scripts = {}
+        self.screenshots = None
         self.dialogs = {}
         self.stop_reason = ""
         self.task = None
@@ -327,7 +333,7 @@ class FlowRun:
     def pause(self):
         self.gate.clear()
         self.paused.set()
-        self.emit(RunEvent("已暂停"))
+        self.emit(RunEvent("已暂停", variables=self.variables.copy()))
 
     def resume(self, single=False):
         self.single = single
@@ -360,7 +366,8 @@ class FlowRun:
         self.emit(RunEvent("调试", message))
 
     def report(self, step, state, message=""):
-        self.emit(RunEvent(state, message, step.id, step.name))
+        snapshot = self.variables.copy() if state in ("执行中", "成功", "断点") else None
+        self.emit(RunEvent(state, message, step.id, step.name, variables=snapshot))
 
     async def execute(self, page):
         self.page = page
@@ -390,15 +397,37 @@ class FlowRun:
                 if control == "停止":
                     return control
                 continue
-            if self.single and self.previous and self.gate.is_set():
+            if step.breakpoint:
+                self.report(step, "断点")
+            if (step.breakpoint or (self.single and self.previous)) and self.gate.is_set():
                 self.pause()
             await self.gate.wait()
-            if self.previous and self.flow.interval:
-                await self.delay(self.flow.interval * 1000)
+            interval = self.flow.interval if step.interval is None else step.interval
+            if self.previous and interval:
+                await self.delay(interval * 1000)
             await self.gate.wait()
             self.current = step
             self.previous = True
             self.report(step, "执行中")
+            ok, value = await self.attempt(step)
+            self.current = None
+            if not ok:
+                if step.on_error == "stop":
+                    return "停止"
+                self.skip(step.children)
+                continue
+            if step.kind == "control":
+                control = value
+            elif step.kind == "loop":
+                control = await self.repeat(step.children, value)
+            else:
+                control = await self.sequence(step.children, value if step.kind == "if" else None)
+            if control == "停止":
+                return control
+        return control
+
+    async def attempt(self, step):
+        for attempt in range(step.retries + 1):
             started = monotonic()
             try:
                 if self.page is None and step.kind in ("mouse", "browser", "data", "keyboard", "open"):
@@ -411,27 +440,26 @@ class FlowRun:
                     self.variables[step.output] = output
                 elapsed = monotonic() - started
                 self.report(step, "成功", f"{elapsed:.3f} 秒 · {str(output)[:500]}")
+                return True, value
             except Exception as error:
-                self.failed = True
                 reason = f"超时（{step.timeout:g} 秒）" if isinstance(error, TimeoutError) else str(error)
-                self.report(step, "失败", reason)
-                if step.on_error == "stop":
-                    return "停止"
-                self.skip(step.children)
-                self.current = None
-                continue
             finally:
                 self.deadline = None
-            self.current = None
-            if step.kind == "control":
-                control = value
-            elif step.kind == "loop":
-                control = await self.repeat(step.children, value)
-            else:
-                control = await self.sequence(step.children, value if step.kind == "if" else None)
-            if control == "停止":
-                return control
-        return control
+            if attempt < step.retries:
+                self.report(step, "重试", f"{attempt + 1}/{step.retries} · {reason}")
+                await self.gate.wait()
+                continue
+            self.failed = True
+            if step.screenshot and self.screenshots and self.page and not self.page.is_closed():
+                path = self.screenshots / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".png")
+                try:
+                    path.parent.mkdir(exist_ok=True, parents=True)
+                    await self.page.screenshot(path=path, timeout=5000)
+                    reason += f" · 截图 {path}"
+                except Exception as error:
+                    reason += f" · 截图失败 {error}"
+            self.report(step, "失败", reason)
+            return False, None
 
     async def repeat(self, children, values):
         keys = ("循环序号", "循环项")

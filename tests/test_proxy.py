@@ -1,8 +1,8 @@
 import json
 
 import pytest
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QApplication, QLabel
 
 from orbit.browser import proxy_options
 from orbit.environments import EnvironmentStore
@@ -88,9 +88,7 @@ def test_proxy_dialog(qtbot, monkeypatch):
     dialog.show()
     assert dialog.protocol.currentText() == "SOCKS5"
     QApplication.clipboard().setText("https://u:p@localhost:1080")
-    paste = next(b for b in dialog.findChildren(QPushButton) if b.text() == "粘贴")
-    assert paste.y() > dialog.raw.geometry().bottom()
-    paste.click()
+    qtbot.keyClick(dialog.raw, Qt.Key.Key_V, modifier=Qt.KeyboardModifier.ControlModifier)
     assert dialog.raw.displayText() == "https://u:p@localhost:1080"
     assert dialog.protocol.currentText() == "SOCKS5" and not dialog.host.text()
     labels = []

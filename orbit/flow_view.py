@@ -368,6 +368,7 @@ class FlowView(QWidget):
                 else:
                     self.flow.variables = values
                     self.commit()
+                    self.show_parameters()
                     break
                 continue
             name = edit.text().strip()
@@ -559,18 +560,7 @@ class FlowView(QWidget):
         self.name_edit = QLineEdit(step.name)
         self.name_edit.setMaxLength(80)
         form.addRow("名称", self.name_edit)
-        fields = {}
-        if step.kind in DEFAULTS:
-            self.input_form(step.kind, form, step.inputs, lambda: changed())
-        for key, param in node.inputs.items():
-            if step.kind in DEFAULTS:
-                break
-            edit = QLineEdit(step.inputs[key])
-            edit.setToolTip("支持 {{变量名}}")
-            edit.setObjectName("input_" + key)
-            form.addRow(QLabel(param.label, objectName="muted"))
-            form.addRow(edit)
-            fields[key] = edit
+        self.input_form(step.kind, form, step.inputs, lambda: changed())
         output = QLineEdit(step.output)
         output.setToolTip("输出变量名")
         form.addRow("输出", output)
@@ -597,7 +587,6 @@ class FlowView(QWidget):
 
         def changed():
             step.name = self.name_edit.text().strip() or node.title
-            step.inputs.update({k: field.text() for k, field in fields.items()})
             step.output = output.text().strip()
             step.timeout = timeout.value()
             step.on_error = failure.currentData()
@@ -606,11 +595,38 @@ class FlowView(QWidget):
             self.renumber()
             self.save_timer.start()
 
-        for field in (self.name_edit, *fields.values(), output, note):
+        for field in (self.name_edit, output, note):
             field.textChanged.connect(changed)
         timeout.valueChanged.connect(changed)
         failure.currentIndexChanged.connect(changed)
         validate()
+
+    def variable_names(self):
+        names = dict.fromkeys(self.flow.variables)
+        for step, enabled in walk(self.flow.steps):
+            if step is self.current_step():
+                break
+            if enabled and step.output:
+                names[step.output] = None
+        return names
+
+    def add_variable_menu(self, field):
+        if self.variable_names():
+            action = field.addAction(icon("variable"), QLineEdit.ActionPosition.TrailingPosition)
+            action.setToolTip("插入流程变量或前面步骤的输出。")
+            action.triggered.connect(lambda: self.choose_variable(field))
+
+    def choose_variable(self, field):
+        menu = QMenu(self)
+        for name in self.variable_names():
+            menu.addAction(name)
+        if menu.isEmpty():
+            menu.addAction("暂无变量").setEnabled(False)
+        action = menu.exec(field.mapToGlobal(field.rect().bottomLeft()))
+        menu.deleteLater()
+        if action:
+            insert = field.insert if isinstance(field, QLineEdit) else field.insertPlainText
+            insert("{{" + action.text() + "}}")
 
     def edit_scripts(self):
         from .script_view import Scripts
@@ -636,7 +652,9 @@ class FlowView(QWidget):
                 visible = key in active and (key not in defaults or expanded)
                 for row in group:
                     form.setRowVisible(row, visible)
-            if not global_edit:
+            if self.preview and not global_edit:
+                self.preview.setVisible("selector" in active or "track" in active)
+            if not global_edit and defaults:
                 reset.setVisible(expanded and bool(set(data).intersection(defaults)))
                 more.setIcon(icon("chevron-down" if expanded else "chevron-right"))
 
@@ -659,7 +677,7 @@ class FlowView(QWidget):
             refresh()
             changed()
 
-        if not global_edit and kind == "mouse":
+        if not global_edit and ("selector" in specs or "track" in specs):
             self.preview = button("打开环境", "app-window", self.toggle_preview)
             form.addRow(self.preview)
         for key, spec in specs.items():
@@ -699,15 +717,35 @@ class FlowView(QWidget):
                     edit.setToolTip("单位为毫秒。可填固定值或范围，如 100-300。")
                 elif key == "seed":
                     edit.setToolTip("同一步骤使用相同的种子，随机时间就能复现。")
+                elif key == "period":
+                    edit.setToolTip("填写最短和最长毫秒数，例如 500-1500。")
+                elif key == "duration":
+                    edit.setToolTip("1000 毫秒等于 1 秒。")
+                elif key == "url":
+                    edit.setToolTip("填写完整网址或选择变量。")
+                elif key == "attribute":
+                    edit.setToolTip("例如 title、href 或 data-id。")
                 elif key in ("selector", "target"):
                     edit.setToolTip("拾取或填写能唯一找到元素的规则，例如 #submit。")
                 else:
                     edit.setToolTip("单位为网页像素。X 向右，Y 向下。")
                 edit.textChanged.connect(lambda text, k=key: update(k, text))
             edit.setObjectName("input_" + key)
+            if not global_edit and isinstance(edit, QLineEdit):
+                self.add_variable_menu(edit)
             editors[key] = edit
             start = form.rowCount()
-            if spec.parse is selector:
+            if key in ("url", "text"):
+                label = QHBoxLayout()
+                label.addWidget(QLabel(spec.label))
+                label.addStretch()
+                if key == "text":
+                    choose = button("插入变量", "variable", lambda: self.choose_variable(editors["text"]), compact=True)
+                    choose.setToolTip("在光标位置插入变量。")
+                    label.addWidget(choose)
+                form.addRow(label)
+                form.addRow(edit)
+            elif spec.parse is selector:
                 actions = QHBoxLayout()
                 actions.addWidget(QLabel(spec.label))
                 actions.addStretch()

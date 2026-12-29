@@ -9,6 +9,7 @@ from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .data_nodes import READ_TYPES, WAIT_TYPES, read_data, read_fields, wait_fields, wait_for
 from .environments import EnvironmentStore
 from .keyboard import KEY_OPTIONS, key_action, key_fields, required
 from .mouse import (
@@ -30,7 +31,7 @@ class Node:
     title: str
     icon: str
     inputs: dict[str, Parameter]
-    execute: Callable[..., Awaitable[str]]
+    execute: Callable[..., Awaitable[object]]
     fields: Callable[[dict], set] = set
 
 
@@ -55,14 +56,20 @@ async def open_url(run, url):
     return run.page.url
 
 
-async def wait_fixed(run, duration):
-    await run.delay(duration)
-    return str(duration)
-
-
 NODES = {
     "open": Node("打开网页", "globe", {"url": Parameter("网址", "https://www.google.com/", web_url)}, open_url),
-    "wait": Node("固定等待", "clock", {"duration": Parameter("等待（毫秒）", "1000", milliseconds)}, wait_fixed),
+    "wait": Node("等待", "clock", {
+        "condition": Parameter("等待方式", "固定时间", str, WAIT_TYPES),
+        "duration": Parameter("毫秒", "1000", milliseconds),
+        "period": Parameter("毫秒范围", "500-1500", timing),
+        "seed": Parameter("随机种子", "1", coordinate),
+        "selector": Parameter("定位规则", "", selector),
+    }, wait_for, wait_fields),
+    "data": Node("获取数据", "layers", {
+        "read": Parameter("获取", "元素文本", str, READ_TYPES),
+        "selector": Parameter("定位规则", "", selector),
+        "attribute": Parameter("属性名称", "", required),
+    }, read_data, read_fields),
     "mouse": Node("鼠标操作", "mouse-pointer-2", {
         "action": Parameter("操作", "左键", str, ACTIONS),
         "mode": Parameter("定位", "元素", str, LOCATIONS),
@@ -163,7 +170,10 @@ class Step:
                 if variables is None:
                     continue
                 try:
-                    raw = REFERENCE.sub(lambda match: variables[match[1]], raw)
+                    def substitute(match):
+                        value = variables[match[1]]
+                        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                    raw = REFERENCE.sub(substitute, raw)
                 except KeyError as error:
                     raise ValueError(f"变量未定义：{error.args[0]}") from error
             result[key] = spec.parse(raw)

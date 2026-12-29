@@ -51,3 +51,21 @@ def local_origin(handler=LocalPage):
         finally:
             server.shutdown()
             thread.join()
+
+
+def exercise_page(kernel, tmp_path, exercise):
+    import asyncio
+    from orbit.browser import Browsers
+    from orbit.environments import EnvironmentStore
+
+    async def run():
+        store = EnvironmentStore(tmp_path)
+        key = store.create("编排验证", True)
+        browsers = Browsers(kernel, store, lambda _: None)
+        try:
+            await browsers.start(store.list()[0], workflow=True)
+            await exercise(browsers.contexts[key].pages[0])
+        finally:
+            await browsers.close()
+
+    asyncio.run(run())

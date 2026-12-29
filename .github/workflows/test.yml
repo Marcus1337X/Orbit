@@ -25,7 +25,12 @@ jobs:
           persist-credentials: false
       - name: 安装并校验 Chromix 和 uv
         run: ./Build-Orbit.ps1
-      - name: 串行运行真实内核和窗口测试
+      - name: 真实内核测试
         run: |
           $uv = Join-Path $env:LOCALAPPDATA 'Orbit\runtime\uv-0.14.0\uv.exe'
-          & $uv run --locked --python 3.12 python -m pytest -q --tb=short
+          & $uv run --locked --python 3.12 python -m pytest -v --tb=short tests/test_browser.py
+      - name: 窗口及其他回归测试
+        if: success() || failure()
+        run: |
+          $uv = Join-Path $env:LOCALAPPDATA 'Orbit\runtime\uv-0.14.0\uv.exe'
+          & $uv run --locked --python 3.12 python -m pytest -v --tb=short --ignore=tests/test_browser.py

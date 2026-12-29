@@ -94,7 +94,11 @@ def test_maximize_and_restore(qtbot, kernel, tmp_path):
 
 
 @pytest.mark.parametrize("headless", [False, True])
-def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_path, headless):
+def test_window_create_edit_start_show_copy_delete_and_close(qtbot, kernel, tmp_path, headless, monkeypatch):
+    def report_failure(self, env_id, action, error):
+        raise AssertionError(f"环境 {env_id} {action}: {error}")
+
+    monkeypatch.setattr(MainWindow, "operation_failed", report_failure)
     store = EnvironmentStore(tmp_path)
     before = browser_pids(kernel)
     window = MainWindow(kernel, store)

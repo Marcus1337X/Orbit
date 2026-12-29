@@ -101,7 +101,8 @@ async def read_fingerprint(context: BrowserContext, setup_search: bool, rename: 
         page = await context.new_page()
         try:
             async with asyncio.timeout(25):
-                await page.goto("chrome://settings/searchEngines", wait_until="commit")
+                # 等内核设置页完成初始化，再调用其搜索引擎接口。
+                await page.goto("chrome://settings/searchEngines", wait_until="load")
                 if rename:
                     await page.evaluate("chrome.send('setProfileName', ['Chromium'])", isolated_context=False)
                 if setup_search:

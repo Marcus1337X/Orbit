@@ -5,11 +5,14 @@ from PySide6.QtCore import QThread, Signal
 
 from .browser import Browsers
 from .environments import Environment, EnvironmentStore
+from .flows import FlowRun, RunEvent
 
 
 class BrowserWorker(QThread):
     changed = Signal(int, str, object)
     failed = Signal(int, str, str)
+    progress = Signal(object)
+    flow_finished = Signal(str)
 
     def __init__(self, kernel: Path, store: EnvironmentStore, parent=None):
         super().__init__(parent)
@@ -18,6 +21,8 @@ class BrowserWorker(QThread):
         self.shutdown_requested = asyncio.Event()
         self.tasks: set[asyncio.Task] = set()
         self.browsers = Browsers(kernel, store, self.browser_exited)
+        self.flow = None
+        self.flow_env = None
 
     def run(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -29,6 +34,7 @@ class BrowserWorker(QThread):
 
     async def serve(self) -> None:
         await self.shutdown_requested.wait()
+        self.control_flow("stop")
         await asyncio.gather(*self.tasks)
         try:
             await self.browsers.close()
@@ -40,6 +46,65 @@ class BrowserWorker(QThread):
 
     def shutdown(self) -> None:
         self.loop.call_soon_threadsafe(self.shutdown_requested.set)
+
+    def start_flow(self, env, flow, start=None, single=False):
+        self.loop.call_soon_threadsafe(self.schedule_flow, env, flow, start, single)
+
+    def schedule_flow(self, env, flow, start, single):
+        if self.flow or self.shutdown_requested.is_set():
+            return
+        self.flow = FlowRun(flow, self.progress.emit, start, single)
+        self.flow_env = env.id
+        task = self.loop.create_task(self.run_flow(env, self.flow))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    def submit_control(self, action):
+        self.loop.call_soon_threadsafe(self.control_flow, action)
+
+    def control_flow(self, action):
+        run = self.flow
+        if not run or run.stop_reason:
+            return
+        if action == "stop":
+            run.stop()
+        elif action == "pause":
+            run.pause()
+        elif action in ("resume", "single"):
+            run.resume(action == "single")
+
+    async def run_flow(self, env, run):
+        result = "失败"
+        opened = False
+        try:
+            if run.stop_reason:
+                raise asyncio.CancelledError
+            values = await self.browsers.start(env, workflow=True)
+            opened = True
+            self.store.save_fingerprint(env.id, values)
+            self.changed.emit(env.id, "workflow", values)
+            if run.stop_reason:
+                raise asyncio.CancelledError
+            context = self.browsers.contexts[env.id]
+            result = await run.execute(context.pages[0])
+        except asyncio.CancelledError:
+            result = run.stop_reason or "已停止"
+            if run.current:
+                run.report(run.current, "失败" if result == "浏览器异常退出" else "已停止", result)
+        except Exception as error:
+            self.progress.emit(RunEvent("失败", str(error)))
+        finally:
+            run.task = None
+            if opened:
+                try:
+                    await self.browsers.stop(env.id)
+                except Exception as error:
+                    self.progress.emit(RunEvent("失败", str(error)))
+                    result = "失败"
+            self.flow = self.flow_env = None
+            state = "running" if env.id in self.browsers.contexts else "stopped"
+            self.changed.emit(env.id, state, None)
+            self.flow_finished.emit(result)
 
     def schedule(self, action: str, env: Environment) -> None:
         task = self.loop.create_task(self.execute(action, env))
@@ -74,4 +139,7 @@ class BrowserWorker(QThread):
             self.failed.emit(env.id, action, str(error))
 
     def browser_exited(self, env_id: int) -> None:
+        if self.flow_env == env_id:
+            self.flow.stop("浏览器异常退出")
+            return
         self.changed.emit(env_id, "exited", None)

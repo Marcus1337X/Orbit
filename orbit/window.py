@@ -42,6 +42,7 @@ def suggested_name(environments: list[Environment]) -> str:
 
 
 STATUSES = {
+    "workflow": "编排中",
     "generating": "生成中", "stopped": "已停止", "starting": "启动中", "running": "运行中",
     "stopping": "停止中", "exited": "浏览器已退出", "deleting": "删除中", "resetting": "重置中",
 }
@@ -78,16 +79,16 @@ class TitleBar(QFrame):
         bar.addWidget(brand)
         if main:
             brand.setFixedWidth(SIDEBAR_WIDTH - bar.contentsMargins().left() - mark.sizeHint().width() - 8)
-            section = QFrame(objectName="sectionTitle")
-            section.setFixedHeight(39)
-            heading = QHBoxLayout(section)
-            heading.setContentsMargins(21, 0, 18, 0)
-            heading.setSpacing(8)
-            section_icon = QLabel()
-            section_icon.setPixmap(icon("app-window").pixmap(18))
-            heading.addWidget(section_icon)
-            heading.addWidget(QLabel("环境"))
-            bar.addWidget(section)
+            self.tabs = []
+            for label, glyph in (("环境", "app-window"), ("编排", "workflow")):
+                tab = QPushButton(label, objectName="sectionTab")
+                tab.setCheckable(True)
+                tab.setAutoExclusive(True)
+                tab.setIcon(icon(glyph))
+                tab.setFixedSize(98, 39)
+                bar.addWidget(tab)
+                self.tabs.append(tab)
+            self.tabs[0].setChecked(True)
         bar.addStretch()
         if main:
             self.add_button(bar, "minimize", "最小化", "minus", window.showMinimized)
@@ -507,6 +508,8 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def build(self) -> None:
+        from .flow_view import FlowView
+
         shell = QWidget()
         self.setCentralWidget(shell)
         layout = QVBoxLayout(shell)
@@ -515,9 +518,13 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(icon("orbit", "#475569"))
         self.title_bar = TitleBar(self)
         layout.addWidget(self.title_bar)
-        split = QHBoxLayout()
+        self.pages = QStackedWidget()
+        layout.addWidget(self.pages, 1)
+        environment_page = QWidget()
+        self.pages.addWidget(environment_page)
+        split = QHBoxLayout(environment_page)
+        split.setContentsMargins(0, 0, 0, 0)
         split.setSpacing(0)
-        layout.addLayout(split, 1)
         sidebar = QFrame(objectName="sidebar")
         sidebar.setFixedWidth(SIDEBAR_WIDTH)
         left = QVBoxLayout(sidebar)
@@ -618,6 +625,10 @@ class MainWindow(QMainWindow):
         self.detail.addWidget(selected)
         self.generating = GenerationView()
         self.detail.addWidget(self.generating)
+        self.flows = FlowView(self)
+        self.pages.addWidget(self.flows)
+        for index, tab in enumerate(self.title_bar.tabs):
+            tab.clicked.connect(lambda checked, i=index: self.pages.setCurrentIndex(i))
         self.statusBar().setSizeGripEnabled(False)
         self.statusBar().messageChanged.connect(lambda message: self.statusBar().setVisible(bool(message)))
         self.statusBar().hide()
@@ -651,7 +662,7 @@ class MainWindow(QMainWindow):
     def update_row(self, item, env: Environment) -> None:
         state = self.state(env)
         color = "#949ba7"
-        if state == "running":
+        if state in ("running", "workflow"):
             color = "#23af69"
         elif state in ("starting", "stopping", "deleting", "generating", "resetting"):
             color = "#e98a10"
@@ -708,13 +719,16 @@ class MainWindow(QMainWindow):
                 selected_row = row
         self.env_list.setCurrentRow(selected_row)
         self.env_list.blockSignals(False)
+        self.flows.sync_environments()
         self.refresh_detail()
 
     def browser_available(self) -> bool:
-        return not any(state in ("generating", "starting", "running", "stopping") for state in self.states.values())
+        return not any(state in ("generating", "starting", "running", "stopping", "workflow")
+                       for state in self.states.values())
 
     def refresh_detail(self) -> None:
         available = self.browser_available()
+        self.flows.refresh_controls()
         full = len(self.environments) >= MAX_ENVIRONMENTS
         self.new_button.setEnabled(available and not full)
         hint = "" if available else "请先停止当前环境"
@@ -819,9 +833,9 @@ class MainWindow(QMainWindow):
         except Exception as error:
             self.operation_failed(env.id, "proxy", str(error))
 
-    def confirm_environment_action(self, verb: str, message: str) -> bool:
+    def confirm_action(self, verb: str, message: str, subject="环境") -> bool:
         box = QMessageBox(
-            QMessageBox.Icon.Question, f"{verb}环境", message,
+            QMessageBox.Icon.Question, f"{verb}{subject}", message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, self,
         )
         box.button(QMessageBox.StandardButton.Yes).setText(verb)
@@ -833,7 +847,7 @@ class MainWindow(QMainWindow):
         env = self.current()
         if env and self.state(env) in ("stopped", "exited"):
             message = f"清空环境 {env.number} 的全部浏览器数据和标签页？指纹种子保留。此操作无法撤销。"
-            if self.confirm_environment_action("重置", message):
+            if self.confirm_action("重置", message):
                 self.browser_changed(env.id, "resetting", None)
                 self.worker.submit("reset", env)
 
@@ -841,7 +855,7 @@ class MainWindow(QMainWindow):
         env = self.current()
         if env and self.state(env) in ("stopped", "exited"):
             message = f"删除环境 {env.number} 及其浏览器数据？此操作无法撤销。"
-            if self.confirm_environment_action("删除", message):
+            if self.confirm_action("删除", message):
                 self.browser_changed(env.id, "deleting", None)
                 self.worker.submit("delete", env)
 
@@ -900,6 +914,9 @@ class MainWindow(QMainWindow):
         box.exec()
 
     def closeEvent(self, event) -> None:
+        if not self.closing and not self.flows.flush():
+            event.ignore()
+            return
         if self.worker.isRunning():
             event.ignore()
             if not self.closing:

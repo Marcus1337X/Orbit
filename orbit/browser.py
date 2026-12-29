@@ -181,7 +181,7 @@ class Browsers:
         self.starting: set[int] = set()
         self.stopping: set[int] = set()
 
-    async def start(self, env: Environment, *, generate: bool = False) -> dict:
+    async def start(self, env: Environment, *, generate: bool = False, workflow: bool = False) -> dict:
         if env.id in self.contexts or env.id in self.starting:
             raise RuntimeError("该环境已启动或正在启动。")
         if self.contexts or self.starting or self.stopping:
@@ -240,7 +240,7 @@ class Browsers:
                 pixel_ratio = await page.evaluate("window.devicePixelRatio", isolated_context=True)
                 values = await read_fingerprint(context, setup_search, rename)
                 # 首次设置默认搜索引擎期间，保留原始新标签页，避免与首页导航同时进行。
-                if not generate and len(context.pages) == 1:
+                if not generate and not workflow and len(context.pages) == 1:
                     if page.url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page-third-party/"):
                         await page.evaluate("location.replace('https://www.google.com/')")
                 values["pixelRatio"] = pixel_ratio

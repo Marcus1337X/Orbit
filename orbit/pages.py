@@ -89,7 +89,7 @@ async def browser_action(run, action, **values):
     elif action == "下载文件":
         path = save_path(values["file"])
         async with page.expect_download(timeout=0) as pending:
-            await page.locator(values["selector"]).click(timeout=run.current.timeout * 1000)
+            await page.locator(values["selector"]).click(timeout=run.flow.timeout_for(run.current) * 1000)
         download = await pending.value
         await download.save_as(path)
         return str(path)

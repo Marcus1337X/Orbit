@@ -207,7 +207,7 @@ async def _type(run, text, clear, rng):
         if "".join(clusters) != text:
             raise ValueError("浏览器无法完整接收指定文本")
         events = _timeline(clusters, rng)
-        if events and run.current.timeout == 30:
+        if events and run.flow.timeout_for(run.current) == 30:
             run.deadline.reschedule(run.deadline.when() + events[-1][0] / 1000)
         if clear:
             await _press(run, "Ctrl+a", rng)

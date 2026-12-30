@@ -4,6 +4,7 @@ import re
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from random import Random
 from time import monotonic, perf_counter
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
@@ -139,12 +140,13 @@ class Step:
     note: str = ""
     enabled: bool = True
     output: str = ""
-    timeout: float = 30
-    on_error: str = "stop"
+    timeout: float | None = None
+    on_error: str | None = None
     breakpoint: bool = False
     interval: float | None = None
-    retries: int = 0
-    screenshot: bool = True
+    interval_max: float | None = None
+    retries: int | None = None
+    screenshot: bool | None = None
     otherwise: bool = False
     children: list["Step"] = field(default_factory=list)
 
@@ -158,8 +160,6 @@ class Step:
         step = cls(kind, node.title, {k: p.default for k, p in node.inputs.items()})
         if kind in ("environment", "browser"):
             step.name = step.inputs["action"]
-        if kind == "environment":
-            step.timeout = 120
         return step
 
     @classmethod
@@ -219,6 +219,14 @@ class Flow:
     steps: list[Step] = field(default_factory=list)
     variables: dict[str, str] = field(default_factory=dict)
     interval: float = 0
+    interval_max: float | None = None
+    timeout: float = 0
+    on_error: str = "stop"
+    retries: int = 0
+    screenshot: bool = True
+
+    def timeout_for(self, step):
+        return step.timeout or self.timeout or (120 if step.kind == "environment" else 30)
 
     def plan(self, start=None):
         steps = list(walk(self.steps))
@@ -365,6 +373,7 @@ class FlowRun:
         self.failed = False
         self.previous_success = None
         self.iterations = self.depth = 0
+        self.interval_rng = Random(self.plan[0][0].id if self.plan else 0)
         status = await self.sequence(self.flow.steps)
         if status == "停止":
             return "失败"
@@ -391,9 +400,12 @@ class FlowRun:
             if (step.breakpoint or (self.single and self.previous_success is not None)) and self.gate.is_set():
                 self.pause()
             await self.gate.wait()
-            interval = self.flow.interval if step.interval is None else step.interval
-            if self.previous_success is not None and interval:
-                await self.delay(interval * 1000)
+            settings = self.flow if step.interval is None else step
+            if self.previous_success is not None and settings.interval:
+                delay = round(settings.interval * 1000)
+                if settings.interval_max is not None:
+                    delay = self.interval_rng.randint(delay, round(settings.interval_max * 1000))
+                await self.delay(delay)
             await self.gate.wait()
             self.current = step
             self.report(step, "执行中")
@@ -401,7 +413,7 @@ class FlowRun:
             self.previous_success = ok
             self.current = None
             if not ok:
-                if step.on_error == "stop":
+                if (step.on_error or self.flow.on_error) == "stop":
                     return "停止"
                 self.skip(step.children)
                 continue
@@ -416,13 +428,16 @@ class FlowRun:
         return control
 
     async def attempt(self, step):
-        for attempt in range(step.retries + 1):
+        retries = self.flow.retries if step.retries is None else step.retries
+        screenshot = self.flow.screenshot if step.screenshot is None else step.screenshot
+        timeout = self.flow.timeout_for(step)
+        for attempt in range(retries + 1):
             started = monotonic()
             try:
                 if self.page is None and step.kind in ("mouse", "browser", "data", "keyboard", "open"):
                     raise ValueError("请先添加启动环境步骤")
                 params = step.parameters(self.variables)
-                async with asyncio.timeout(None if step.timed_wait else step.timeout) as self.deadline:
+                async with asyncio.timeout(None if step.timed_wait else timeout) as self.deadline:
                     value = await NODES[step.kind].execute(self, **params)
                 output = len(value) if step.kind == "loop" else value
                 if step.output:
@@ -434,15 +449,15 @@ class FlowRun:
                 self.report(step, "成功", f"{elapsed:.3f} 秒 · {summary}")
                 return True, value
             except Exception as error:
-                reason = f"超时（{step.timeout:g} 秒）" if isinstance(error, TimeoutError) else str(error)
+                reason = f"超时（{timeout:g} 秒）" if isinstance(error, TimeoutError) else str(error)
             finally:
                 self.deadline = None
-            if attempt < step.retries:
-                self.report(step, "重试", f"{attempt + 1}/{step.retries} · {reason}")
+            if attempt < retries:
+                self.report(step, "重试", f"{attempt + 1}/{retries} · {reason}")
                 await self.gate.wait()
                 continue
             self.failed = True
-            if step.screenshot and self.screenshots and self.page and not self.page.is_closed():
+            if screenshot and self.screenshots and self.page and not self.page.is_closed():
                 path = self.screenshots / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".png")
                 try:
                     path.parent.mkdir(exist_ok=True, parents=True)

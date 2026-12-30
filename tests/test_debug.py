@@ -21,7 +21,8 @@ def test_transfer(tmp_path):
     step.interval, step.breakpoint, step.retries = 0.5, True, 2
     loop = Step.new("loop")
     loop.children.append(step)
-    flow = Flow("导出", [loop], {"名称": "值"}, 0.1)
+    flow = Flow("导出", [loop], {"名称": "值"}, 0.1, interval_max=0.8, timeout=15,
+                retries=1, screenshot=False, on_error="continue")
     path = tmp_path / "flow.json"
     export_flow(original, flow, path)
     assert read_flow(path)[0] == flow
@@ -31,12 +32,44 @@ def test_transfer(tmp_path):
     assert target.scripts()[child.inputs["script"]][1] == original.scripts()["src"][1]
     assert child.inputs["clear"] == "是" and child.breakpoint and child.retries == 2
     assert loaded.variables == flow.variables
+    assert (loaded.interval, loaded.interval_max, loaded.retries, loaded.screenshot) == (0.1, 0.8, 1, False)
     assert import_flow(target, *read_flow(path)) != key
     invalid = json.loads(path.read_text(encoding="utf8"))
     invalid["flow"]["steps"][0]["timeout"] = -1
     path.write_text(json.dumps(invalid), encoding="utf8")
     with pytest.raises(ValueError):
         read_flow(path)
+
+
+def test_flow_interval_and_overrides(monkeypatch):
+    async def record(run):
+        if run.current.name == "失败":
+            raise ValueError("失败")
+
+    monkeypatch.setitem(NODES, "record", Node("记录", "clock", {}, record))
+    steps = [Step.new("record") for _ in range(6)]
+    steps[2].interval = 0
+    steps[3].interval = 0.4
+    steps[4].name = "失败"
+    steps[5].interval, steps[5].interval_max = 0.6, 0.8
+    flow = Flow("间隔", steps, interval=0.1, interval_max=0.2, retries=1, on_error="continue")
+
+    async def exercise():
+        delays, events = [], []
+        run = FlowRun(flow, events.append)
+
+        async def delay(ms):
+            delays.append(ms)
+
+        run.delay = delay
+        assert await run.execute(None) == "部分失败"
+        assert sum(e.state == "重试" for e in events) == 1
+        first, fixed, second, own = delays
+        assert 100 <= first <= 200 and 100 <= second <= 200
+        assert fixed == 400 and 600 <= own <= 800
+        return delays
+
+    assert asyncio.run(exercise()) == asyncio.run(exercise())
 
 
 def test_retry_and_breakpoint(monkeypatch):

@@ -7,7 +7,7 @@ from sqlite3 import Error as DatabaseError
 from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize, QItemSelectionModel
 from PySide6.QtGui import QColor, QBrush, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QSpinBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QLayout, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QDoubleSpinBox,
     QKeySequenceEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -27,9 +27,8 @@ HELP = {
     "导出": "导出流程及其引用的脚本。请勿分享包含隐私的文件。",
     "实时变量": "展开或收起本次运行中各变量的当前值。",
     "定位错误": "跳到最近一次失败的步骤，查看相关参数。",
-    "调试设置": "设置独立间隔、重试次数和失败截图。右键步骤可设置断点。",
     "新建": "创建空白流程，编辑后自动保存。",
-    "设置": "设置当前流程中相邻步骤的执行间隔。",
+    "设置": "设置当前流程的执行间隔、超时、失败处理、重试和截图。右键步骤可单独设置。",
     "变量": "保存流程中要重复使用的值。用 {{名称}} 引用。",
     "步骤": "在流程末尾添加操作。右键已有步骤可在前后插入。",
     "运行": "从头运行当前流程，环境由流程步骤决定。",
@@ -230,7 +229,7 @@ class FlowView(QWidget):
         self.scripts = button("脚本", "code-xml", self.edit_scripts)
         self.scripts.setToolTip("管理和测试 Python 脚本，返回的内容可供键盘输入。")
         self.variables = button("变量", "variable", lambda: self.edit_flow("变量"))
-        self.preferences = button("设置", "settings", self.edit_interval)
+        self.preferences = button("设置", "settings", lambda: self.edit_settings())
         rows = ((self.run_button, self.single_button, self.pause_button, self.stop_button),
                 (self.add, self.scripts, self.variables, self.preferences))
         for row, controls in enumerate(rows):
@@ -444,23 +443,79 @@ class FlowView(QWidget):
             break
         dialog.deleteLater()
 
-    def edit_interval(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("执行间隔")
+    def edit_settings(self, step=None):
+        target = step or self.flow
+        dialog = QDialog(self, objectName="flowSettings")
+        dialog.setWindowTitle("独立设置" if step else "流程设置")
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(TitleBar(dialog, "clock"))
+        layout.addWidget(TitleBar(dialog, "settings"))
         fields = QFormLayout()
         fields.setContentsMargins(16, 12, 16, 16)
-        interval = duration(0)
-        interval.setValue(self.flow.interval)
-        interval.setToolTip("当前流程相邻步骤之间的等待时间，设为 0 可关闭。")
-        fields.addRow("执行间隔", interval)
-        fields.addRow(button("保存", "clock", dialog.accept, primary=True))
+        fields.setSpacing(10)
+        fields.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         layout.addLayout(fields)
-        dialog.setFixedSize(300, dialog.sizeHint().height())
-        if dialog.exec() and interval.value() != self.flow.interval:
-            self.flow.interval = interval.value()
+
+        def choice(label, options, value, help_text):
+            box = combo()
+            if step:
+                box.addItem("跟随流程", None)
+            for caption, data in options:
+                box.addItem(caption, data)
+            box.setCurrentIndex(box.findData(value) if value is not None else 0)
+            box.setToolTip(help_text)
+            fields.addRow(label, box)
+            return box
+
+        mode = ("区间时间" if target.interval_max is not None else "固定时间" if target.interval
+                else "关闭" if target.interval == 0 else None)
+        interval = choice("执行间隔", [(s, s) for s in ("关闭", "固定时间", "区间时间")], mode,
+                          "首个步骤立即运行。后续步骤执行前等待指定时间，区间内每次自动取值。")
+        minimum, maximum = duration(0.1), duration(0.1)
+        minimum.setValue(target.interval or 1)
+        maximum.setValue(target.interval_max or max(2, minimum.value()))
+        minimum.setToolTip("单位为秒，最短 0.1 秒。")
+        maximum.setToolTip("单位为秒，最长时间不能小于最短时间。")
+        label = QLabel()
+        fields.addRow(label, minimum)
+        fields.addRow("最长时间", maximum)
+        timeout = duration(0)
+        timeout.setSpecialValueText("跟随流程" if step else "自动")
+        timeout.setValue(target.timeout or 0)
+        timeout.setToolTip("自动时，环境操作为 120 秒，其他操作为 30 秒。固定和区间等待按填写的时间执行。")
+        fields.addRow("超时时间", timeout)
+        failure = choice("失败处理", [("停止流程", "stop"), ("跳过并继续", "continue")], target.on_error,
+                         "重试后仍然失败时，停止流程或跳过该步骤及其子步骤。")
+        retries = choice("重试次数", [("不重试" if not i else f"{i} 次", i) for i in range(11)], target.retries,
+                         "失败后重复执行当前步骤。涉及提交或写入的操作可能重复生效。")
+        screenshot = choice("失败截图", [("开启", True), ("关闭", False)], target.screenshot,
+                            "最后一次尝试失败时保存网页截图，可在日志中查看路径。")
+        if step and (step.timed_wait or step.kind == "control"):
+            for widget in (timeout, failure, retries, screenshot):
+                fields.setRowVisible(widget, False)
+        save = button("保存", "settings", dialog.accept, primary=True)
+        fields.addRow(save)
+
+        def refresh():
+            mode = interval.currentData()
+            ranged = mode == "区间时间"
+            label.setText("最短时间" if ranged else "等待时间")
+            fields.setRowVisible(minimum, ranged or mode == "固定时间")
+            fields.setRowVisible(maximum, ranged)
+            dialog.setFixedSize(320, dialog.sizeHint().height())
+
+        interval.currentIndexChanged.connect(refresh)
+        minimum.valueChanged.connect(maximum.setMinimum)
+        maximum.setMinimum(minimum.value())
+        refresh()
+        if dialog.exec():
+            mode = interval.currentData()
+            target.interval = None if mode is None else 0 if mode == "关闭" else minimum.value()
+            target.interval_max = maximum.value() if mode == "区间时间" else None
+            target.timeout = timeout.value() or (None if step else 0)
+            target.on_error = failure.currentData()
+            target.retries = retries.currentData()
+            target.screenshot = screenshot.currentData()
             self.commit()
             self.show_parameters()
         dialog.deleteLater()
@@ -755,6 +810,7 @@ class FlowView(QWidget):
             menu.addAction("改为是" if step.otherwise else "改为否", switch_branch)
         for label, pos in (("向前插入", "before"), ("向后插入", "after")):
             self.node_actions(menu.addMenu(label), pos)
+        menu.addAction("独立设置", lambda: self.edit_settings(step))
         menu.addAction("移除断点" if step.breakpoint else "设置断点", self.toggle_breakpoint)
         menu.addAction("复制", self.copy_selected)
         menu.addAction("粘贴", self.paste_selected).setEnabled(bool(self.copied))
@@ -807,43 +863,12 @@ class FlowView(QWidget):
             output.setToolTip("给结果取一个名称，后续步骤可用 {{商品名称}} 读取。留空则不保存。")
             form.addRow("保存变量", output)
         timeout = None
-        simple = step.timed_wait or step.kind == "control"
-        if not simple:
-            timeout = duration(0.1)
-            timeout.setValue(step.timeout)
-            timeout.setToolTip("超过这个时间仍未完成，就按失败处理。")
-            form.addRow("等待上限" if step.kind == "wait" else "超时时间", timeout)
-        failure = combo()
-        failure.addItem("停止流程", "stop")
-        failure.addItem("跳过并继续", "continue")
-        failure.setCurrentIndex(failure.findData(step.on_error))
-        failure.setToolTip("选择跳过并继续时，会跳过这一步及其内部步骤，再执行后面的步骤。")
-        form.addRow("失败处理", failure)
-        custom = QCheckBox("独立间隔")
-        custom.setToolTip("默认跟随流程，勾选后可单独设置此步骤开始前的间隔。")
-        custom.setChecked(step.interval is not None)
-        interval = duration(0)
-        interval.setValue(step.interval if custom.isChecked() else self.flow.interval)
-        interval.setEnabled(custom.isChecked())
-        custom.toggled.connect(interval.setEnabled)
-        retries = QSpinBox()
-        retries.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        retries.setRange(0, 10)
-        retries.setValue(step.retries)
-        retries.setToolTip("失败后重新执行此步骤的次数。涉及写入的操作可能重复生效。")
-        screenshot = QCheckBox("失败截图")
-        screenshot.setChecked(step.screenshot)
-        screenshot.setToolTip("最后一次尝试失败时，在本机保存当前网页截图。日志中可查看路径。")
-        retry_row = QHBoxLayout()
-        retry_row.setSpacing(8)
-        retry_row.addWidget(retries, 1)
-        retry_row.addWidget(screenshot)
-        form.addRow("重试次数", retry_row)
-        form.addRow(custom, interval)
-        if simple:
-            form.setRowVisible(failure, False)
-            form.setRowVisible(retry_row, False)
-            form.setRowVisible(interval, False)
+        if step.kind == "wait" and not step.timed_wait:
+            timeout = duration(0)
+            timeout.setSpecialValueText(f"跟随流程（{self.flow.timeout or 30:g} 秒）")
+            timeout.setValue(step.timeout or 0)
+            timeout.setToolTip("超时后按失败处理。设为 0 时使用流程设置的时间。")
+            form.addRow("等待上限", timeout)
         note = QLineEdit(step.note)
         note.setPlaceholderText("选填")
         note.setToolTip("备注只用于说明，不参与执行。")
@@ -867,12 +892,8 @@ class FlowView(QWidget):
             if output is not None:
                 step.output = output.text().strip()
             if timeout is not None:
-                step.timeout = timeout.value()
-            step.on_error = failure.currentData()
+                step.timeout = timeout.value() or None
             step.note = note.text()
-            step.retries = retries.value()
-            step.interval = interval.value() if custom.isChecked() else None
-            step.screenshot = screenshot.isChecked()
             validate()
             self.renumber()
             self.save_timer.start()
@@ -882,11 +903,6 @@ class FlowView(QWidget):
                 field.textChanged.connect(changed)
         if timeout is not None:
             timeout.valueChanged.connect(changed)
-        custom.toggled.connect(changed)
-        failure.currentIndexChanged.connect(changed)
-        interval.valueChanged.connect(changed)
-        retries.valueChanged.connect(changed)
-        screenshot.toggled.connect(changed)
         self.params.setWidget(panel)
 
     def variable_names(self):

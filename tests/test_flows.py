@@ -146,11 +146,14 @@ def test_editor(qtbot, tmp_path):
         view.name_edit.setText("首页")
         def change_interval():
             dialog = QApplication.activeModalWidget()
+            mode = dialog.findChild(QComboBox)
+            assert mode.currentText() == "关闭"
+            mode.setCurrentText("固定时间")
             dialog.findChild(QDoubleSpinBox).setValue(200)
             dialog.accept()
 
         QTimer.singleShot(0, change_interval)
-        view.edit_interval()
+        view.edit_settings()
         qtbot.waitUntil(lambda: view.store.load(key).interval == 200)
         view.add_step("wait", "before")
         view.params.findChild(QLineEdit, "input_duration").setText("50")

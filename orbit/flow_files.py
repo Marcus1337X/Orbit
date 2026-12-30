@@ -31,12 +31,27 @@ def valid_time(value):
     return type(value) in (int, float) and (value == 0 or 0.1 <= value <= 86400)
 
 
+def valid_settings(item):
+    step = isinstance(item, Step)
+    if item.interval_max is not None and not (
+        valid_time(item.interval_max) and valid_time(item.interval) and 0 < item.interval <= item.interval_max
+    ):
+        return False
+    return (
+        (step and item.interval is None or valid_time(item.interval))
+        and (step and item.timeout is None or valid_time(item.timeout) and (not step or item.timeout > 0))
+        and (step and item.retries is None or type(item.retries) is int and 0 <= item.retries <= 10)
+        and (step and item.screenshot is None or type(item.screenshot) is bool)
+        and (step and item.on_error is None or item.on_error in ("continue", "stop"))
+    )
+
+
 def read_flow(path):
     document = json.loads(path.read_text(encoding="utf-8-sig"))
     data = document["flow"]
     flow = Flow(**{**data, "steps": [Step.load(s) for s in data["steps"]]})
-    if not isinstance(flow.name, str) or not flow.name.strip() or not valid_time(flow.interval):
-        raise ValueError("流程名称或间隔无效")
+    if not isinstance(flow.name, str) or not flow.name.strip() or not valid_settings(flow):
+        raise ValueError("流程名称或设置无效")
     if not all(k.isidentifier() and isinstance(v, str) for k, v in flow.variables.items()):
         raise ValueError("流程变量无效")
     ids = set()
@@ -46,11 +61,8 @@ def read_flow(path):
             raise ValueError("步骤编号无效")
         ids.add(step.id)
         if (not all(isinstance(v, str) for v in (step.name, step.output, step.note))
-                or not all(type(v) is bool for v in (step.enabled, step.breakpoint, step.screenshot, step.otherwise))
-                or not valid_time(step.timeout) or not step.timeout
-                or (step.interval is not None and not valid_time(step.interval))
-                or type(step.retries) is not int or not 0 <= step.retries <= 10
-                or step.on_error not in ("continue", "stop")):
+                or not all(type(v) is bool for v in (step.enabled, step.breakpoint, step.otherwise))
+                or not valid_settings(step)):
             raise ValueError("步骤配置无效")
         settings = step.inputs
         if settings.keys() != node.inputs.keys() or not all(isinstance(v, str) for v in settings.values()):

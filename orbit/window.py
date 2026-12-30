@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
-from .environments import MAX_ENVIRONMENTS, Environment, EnvironmentStore, suggested_name
+from .environments import MAX_ENVIRONMENTS, PREVIEW_ID, Environment, EnvironmentStore, suggested_name
 from .proxy import PROTOCOLS, ExitInfo, Proxy, check_exit
 from .worker import BrowserWorker
 
@@ -885,6 +885,11 @@ class MainWindow(QMainWindow):
             self.reload()
             return
         self.states[env_id] = state
+        if state in ("stopped", "exited") and self.flows.preview_env == env_id:
+            self.flows.preview_env = None
+        if env_id == PREVIEW_ID:
+            self.refresh_detail()
+            return
         if values is not None:
             self.pending_regions.pop(env_id, None)
             self.observed[env_id] = values

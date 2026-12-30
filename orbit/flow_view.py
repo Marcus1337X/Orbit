@@ -1,6 +1,7 @@
 from collections import deque
 from copy import deepcopy
 from pathlib import Path
+from secrets import randbelow
 from dataclasses import replace
 from sqlite3 import Error as DatabaseError
 
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QKeySequenceEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .environments import Environment, PREVIEW_ID
 from .flow_files import export_flow, import_flow, read_flow
 from .flows import Flow, FlowStore, NODES, RunEvent, Step, walk
 from .mouse import selector
@@ -21,6 +23,7 @@ from .window import ART, SIDEBAR_WIDTH, TitleBar, icon
 
 
 KEY = Qt.ItemDataRole.UserRole
+BRANCH = KEY + 1
 COLORS = {"执行中": "#0369a1", "成功": "#087c60", "失败": "#c73753", "跳过": "#8995a4"}
 HELP = {
     "导入": "从 JSON 文件添加独立流程。同名流程不会被覆盖。",
@@ -162,12 +165,30 @@ class StepTree(QTreeWidget):
         self.header().setStretchLastSection(False)
         self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(1, 68)
+        self.setColumnWidth(1, 82)
         self.setIndentation(16)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDragDropOverwriteMode(False)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+    def drawRow(self, painter, option, index):
+        branch = index.data(BRANCH)
+        rect = option.rect.adjusted(self.visualRect(index).left() - 4, 5, -10, -5)
+        selected = self.selectionModel().isSelected(index)
+        if branch is None:
+            color = "#e4edf5" if selected else "#ffffff"
+            border = "#99afc4" if selected else "#dce2e8"
+        else:
+            color = "#f1f4f7" if branch else "#eaf5f1"
+            border = color
+        painter.save()
+        painter.setRenderHint(painter.RenderHint.Antialiasing)
+        painter.setPen(QColor(border))
+        painter.setBrush(QColor(color))
+        painter.drawRoundedRect(rect, 7, 7)
+        painter.restore()
+        super().drawRow(painter, option, index)
 
     def keyPressEvent(self, event):
         if event.modifiers() == Qt.KeyboardModifier.ControlModifier and event.key() in self.commands:
@@ -190,6 +211,8 @@ class FlowView(QWidget):
         self.store = FlowStore(window.store)
         self.pick_field = None
         self.preview_env = None
+        self.temporary = Environment(PREVIEW_ID, "", "临时预览", False, randbelow(2**32 - 1) + 1, "windows")
+        self.has_selector = False
         self.key = self.flow = None
         self.copied = []
         self.last_error = None
@@ -272,6 +295,7 @@ class FlowView(QWidget):
         self.tree.currentItemChanged.connect(self.show_parameters)
         self.tree.itemDoubleClicked.connect(self.rename_step)
         self.tree.setExpandsOnDoubleClick(False)
+        self.tree.itemClicked.connect(self.branch_menu)
         self.tree.itemChanged.connect(self.toggle_step)
         self.tree.customContextMenuRequested.connect(self.step_menu)
         self.tree.moved.connect(self.sync_tree)
@@ -627,6 +651,8 @@ class FlowView(QWidget):
         group = self.siblings() if target else self.flow.steps
         index = group.index(target) + 1 if target else len(group)
         copies = [step.duplicate() for step in self.copied]
+        for step in copies:
+            step.otherwise = bool(target and target.otherwise)
         group[index:index] = copies
         self.commit()
         self.render(copies[0].id)
@@ -650,6 +676,7 @@ class FlowView(QWidget):
         return self.steps[item.data(0, KEY)] if item else None
 
     def render(self, selected=None):
+        folded = {key for key, item in self.items.items() if item.childCount() and not item.isExpanded()}
         self.items.clear()
         self.steps.clear()
         with QSignalBlocker(self.tree):
@@ -663,14 +690,33 @@ class FlowView(QWidget):
                     item.setData(0, KEY, step.id)
                     item.setCheckState(0, Qt.CheckState.Checked if step.enabled else Qt.CheckState.Unchecked)
                     item.setIcon(0, icon(NODES[step.kind].icon))
-                    item.setSizeHint(0, QSize(0, 50))
+                    item.setSizeHint(0, QSize(0, 62))
                     item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
-                    populate(item, step.children)
+                    if step.kind == "if":
+                        for otherwise, label in ((False, "是"), (True, "否")):
+                            group = QTreeWidgetItem(item)
+                            group.setData(0, KEY, step.id)
+                            group.setData(0, BRANCH, otherwise)
+                            group.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled)
+                            group.setSizeHint(0, QSize(0, 44))
+                            group.setText(0, label)
+                            group.setText(1, "＋ 添加")
+                            group.setForeground(0, QBrush(QColor("#475569" if otherwise else "#13735d")))
+                            group.setForeground(1, QBrush(QColor("#475569")))
+                            group.setToolTip(0, f"条件{'不成立' if otherwise else '成立'}时执行。点击添加步骤。")
+                            populate(group, (child for child in step.children if child.otherwise == otherwise))
+                    else:
+                        populate(item, step.children)
 
             if self.flow:
                 populate(self.tree.invisibleRootItem(), self.flow.steps)
             self.tree.expandAll()
-            self.tree.setCurrentItem(self.items.get(selected) or self.tree.topLevelItem(0))
+            for key in folded & self.items.keys():
+                self.items[key].setExpanded(False)
+            chosen = self.items.get(selected) or self.tree.topLevelItem(0)
+            self.tree.setCurrentItem(chosen)
+            if chosen:
+                self.tree.scrollToItem(chosen)
         self.renumber()
         self.show_parameters()
         self.refresh_controls()
@@ -681,11 +727,7 @@ class FlowView(QWidget):
         with QSignalBlocker(self.tree):
             for index, (step, active) in enumerate(walk(self.flow.steps), 1):
                 item = self.items[step.id]
-                prefix = ""
-                if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
-                    prefix = "否 · " if step.otherwise else "是 · "
-                if step.breakpoint:
-                    prefix = "● " + prefix
+                prefix = "● " if step.breakpoint else ""
                 title = step_title(step)
                 name = step.name if step.name and step.name != NODES[step.kind].title else title
                 item.setText(0, f"{index:02d}    {prefix}{name}")
@@ -693,7 +735,11 @@ class FlowView(QWidget):
                 item.setForeground(0, QBrush(QColor("#263444" if active else "#929dab")))
                 self.set_status(item, "等待中" if active else "跳过")
 
-    def set_status(self, item, state):
+    def set_status(self, item, state, branch=None):
+        if self.steps[item.data(0, KEY)].kind == "if":
+            for i, title in enumerate(("是", "否")):
+                taken = branch is not None and i == (0 if branch else 1)
+                item.child(i).setText(0, title + ("   ✓" if taken else ""))
         item.setText(1, state)
         item.setForeground(1, QBrush(QColor(COLORS.get(state, "#64748b"))))
 
@@ -702,19 +748,25 @@ class FlowView(QWidget):
             result = []
             for index in range(item.childCount()):
                 child = item.child(index)
+                if child.data(0, BRANCH) is not None:
+                    result.extend(children(child))
+                    continue
                 step = self.steps[child.data(0, KEY)]
-                self.items[step.id] = child
+                step.otherwise = bool(item.data(0, BRANCH))
                 step.children = children(child)
+                if step.kind == "if":
+                    step.children.sort(key=lambda s: s.otherwise)
                 result.append(step)
             return result
 
+        selected = self.current_step()
         self.flow.steps = children(self.tree.invisibleRootItem())
-        self.renumber()
         self.commit()
-        self.show_parameters()
+        self.items.clear()
+        self.render(selected.id if selected else None)
 
     def toggle_step(self, item, column):
-        if column == 0:
+        if column == 0 and item.data(0, BRANCH) is None:
             self.steps[item.data(0, KEY)].enabled = item.checkState(0) == Qt.CheckState.Checked
             self.renumber()
             self.commit()
@@ -734,6 +786,7 @@ class FlowView(QWidget):
         elif position in ("child", "else"):
             step.otherwise = position == "else"
             current.children.append(step)
+            current.children.sort(key=lambda s: s.otherwise)
         else:
             group = self.siblings()
             step.otherwise = current.otherwise
@@ -797,6 +850,17 @@ class FlowView(QWidget):
         menu.addAction("撤销", lambda: self.restore_history(True)).setEnabled(bool(self.past) or pending)
         menu.addAction("重做", lambda: self.restore_history(False)).setEnabled(bool(self.future) and not pending)
 
+    def branch_menu(self, item, column=0):
+        otherwise = item.data(0, BRANCH)
+        if self.phase or otherwise is None:
+            return
+        self.tree.setCurrentItem(item.parent())
+        menu = QMenu(self)
+        self.node_actions(menu, "else" if otherwise else "child")
+        rect = self.tree.visualItemRect(item)
+        menu.exec(self.tree.viewport().mapToGlobal(rect.bottomLeft()))
+        menu.deleteLater()
+
     def step_menu(self, point):
         item = self.tree.itemAt(point)
         if self.phase or not self.flow:
@@ -807,6 +871,9 @@ class FlowView(QWidget):
             self.history_menu(menu)
             menu.exec(self.tree.viewport().mapToGlobal(point))
             menu.deleteLater()
+            return
+        if item.data(0, BRANCH) is not None:
+            self.branch_menu(item)
             return
         if item.isSelected():
             self.tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
@@ -826,8 +893,9 @@ class FlowView(QWidget):
         if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
             def switch_branch():
                 step.otherwise = not step.otherwise
-                self.renumber()
+                self.siblings().sort(key=lambda s: s.otherwise)
                 self.commit()
+                self.render(step.id)
             menu.addAction("改为是" if step.otherwise else "改为否", switch_branch)
         for label, pos in (("向前插入", "before"), ("向后插入", "after")):
             self.node_actions(menu.addMenu(label), pos)
@@ -850,7 +918,7 @@ class FlowView(QWidget):
 
     def show_parameters(self):
         step = self.current_step()
-        self.preview.hide()
+        self.has_selector = False
         panel = QWidget(objectName="paramBody")
         column = QVBoxLayout(panel)
         column.setContentsMargins(12, 12, 12, 12)
@@ -972,7 +1040,7 @@ class FlowView(QWidget):
             for key, (layout, group) in rows.items():
                 for row in group:
                     layout.setRowVisible(row, key in active)
-            self.preview.setVisible("selector" in active)
+            self.has_selector = "selector" in active
 
         def update(key, value):
             data[key] = value
@@ -1170,9 +1238,6 @@ class FlowView(QWidget):
 
     def toggle_preview(self):
         env = self.preview_target()
-        if not env:
-            self.summary.setText("请先在环境页添加用于拾取的环境")
-            return
         if self.main.state(env) == "running":
             self.main.browser_changed(env.id, "stopping", None)
             self.main.worker.submit("stop", env)
@@ -1182,16 +1247,20 @@ class FlowView(QWidget):
             self.main.worker.submit("start", replace(env, headless=False))
 
     def pick(self, action, field):
-        env = self.preview_target()
-        if not env or self.main.state(env) != "running":
-            self.summary.setText("请先打开环境并进入目标网页")
-            return
-        if env.headless and self.preview_env != env.id:
-            self.summary.setText("请先关闭无头环境，再从这里打开")
-            return
         rule = field.text().strip() if action == "验证" else ""
         if action == "验证" and not rule:
             self.summary.setText("请先拾取元素")
+            return
+        env = self.preview_target()
+        if self.main.state(env) != "running":
+            if self.main.browser_available():
+                self.toggle_preview()
+                self.summary.setText("进入目标网页后，再点击" + action)
+            else:
+                self.summary.setText("请等待环境就绪")
+            return
+        if env.headless and self.preview_env != env.id:
+            self.summary.setText("请先关闭无头环境，再从这里打开")
             return
         self.pick_field = field
         self.phase = action + "中"
@@ -1216,14 +1285,16 @@ class FlowView(QWidget):
         self.main.activateWindow()
 
     def preview_target(self):
+        if self.main.state(self.temporary) in ("starting", "running", "stopping"):
+            return self.temporary
         return next((env for env in self.main.environments.values()
-                     if self.main.state(env) == "running"), self.main.current())
+                     if self.main.state(env) == "running"), self.main.current() or self.temporary)
 
     def refresh_controls(self):
         busy = bool(self.phase)
         available = self.main.browser_available()
         env = self.preview_target()
-        idle = env and self.main.state(env) in ("stopped", "exited")
+        state = self.main.state(env)
         can_start = bool(self.steps and not busy and available)
         show_step = busy and self.phase != "已暂停" and self.pick_field is None
         self.running_step.setVisible(show_step)
@@ -1233,11 +1304,14 @@ class FlowView(QWidget):
         self.sidebar.setEnabled(not busy)
         self.preferences.setEnabled(bool(self.flow) and not busy)
         self.scripts.setEnabled(not busy)
-        if not self.preview.isHidden():
-            self.preview.setText("关闭环境" if env and self.main.state(env) == "running" else "打开环境")
-            self.preview.setToolTip(HELP[self.preview.text()] if env else "请先在环境页添加用于拾取的环境。")
-            self.preview.setEnabled(bool(env and ((idle and available) or self.main.state(env) == "running")))
-        for widget in (self.add, self.variables, self.inspector):
+        preview_open = self.preview_env == env.id and state in ("starting", "running", "stopping")
+        self.preview.setVisible(self.has_selector or preview_open)
+        self.preview.setText({"starting": "启动中", "stopping": "关闭中", "running": "关闭环境"}.get(state, "打开环境"))
+        self.preview.setToolTip("打开临时浏览器用于拾取，关闭后清除临时数据。" if
+                                env.id == PREVIEW_ID and not preview_open else HELP.get(self.preview.text(), self.preview.text()))
+        self.preview.setEnabled(not busy and (available or state == "running"))
+        self.inspector.setEnabled(not busy and (bool(self.flow) or preview_open))
+        for widget in (self.add, self.variables):
             widget.setEnabled(bool(self.flow) and not busy)
         self.tree.setDragEnabled(not busy)
         self.tree.setAcceptDrops(not busy)
@@ -1323,7 +1397,7 @@ class FlowView(QWidget):
         if event.step_id:
             item = self.items[event.step_id]
             with QSignalBlocker(self.tree):
-                self.set_status(item, event.state)
+                self.set_status(item, event.state, event.branch)
             if event.state in ("执行中", "断点", "失败"):
                 parent = item.parent()
                 while parent:

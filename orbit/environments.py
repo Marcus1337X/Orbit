@@ -10,6 +10,8 @@ from .proxy import ExitInfo, Proxy
 
 
 MAX_ENVIRONMENTS = 10
+# 正式环境编号从 1 开始，预览窗口不写入环境表。
+PREVIEW_ID = 0
 
 
 @dataclass(frozen=True)

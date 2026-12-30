@@ -181,7 +181,8 @@ class Browsers:
         self.starting: set[int] = set()
         self.stopping: set[int] = set()
 
-    async def start(self, env: Environment, *, generate: bool = False, workflow: bool = False) -> dict:
+    async def start(self, env: Environment, *, generate: bool = False, workflow: bool = False,
+                    profile: Path | None = None) -> dict:
         if env.id in self.contexts or env.id in self.starting:
             raise RuntimeError("该环境已启动或正在启动。")
         if self.contexts or self.starting or self.stopping:
@@ -191,7 +192,8 @@ class Browsers:
             proxy = await asyncio.to_thread(self.store.proxy, env.id)
             locale, timezone = await asyncio.to_thread(exit_region, proxy)
             proxy_args, launch_env = proxy_options(proxy)
-            profile = self.store.profile(env.id)
+            if profile is None:
+                profile = self.store.profile(env.id)
             # 首次设置搜索引擎会重载新标签页，可能打断紧随其后的首次导航。
             startup = "--restore-last-session" if profile.exists() else "about:blank"
             setup_search = await asyncio.to_thread(needs_search_setup, profile)

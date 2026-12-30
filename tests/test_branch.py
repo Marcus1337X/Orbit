@@ -1,9 +1,57 @@
 import asyncio
 
 import pytest
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Step
+from orbit.window import MainWindow
+
+
+def test_branch_groups(qtbot, tmp_path):
+    store = EnvironmentStore(tmp_path)
+    branch = Step.new("if")
+    branch.inputs["test"] = "上一步成功"
+    db = FlowStore(store)
+    key = db.save(Flow("判断", [branch]))
+    window = MainWindow(tmp_path / "unused", store)
+    try:
+        window.show()
+        window.title_bar.tabs[1].click()
+        view = window.flows
+        tree = view.tree
+        root = view.items[branch.id]
+        assert [root.child(i).text(0) for i in range(2)] == ["是", "否"]
+
+        def add_wait():
+            menu = QApplication.activePopupWidget()
+            menu.actions()[2].menu().actions()[0].trigger()
+            menu.close()
+
+        QTimer.singleShot(0, add_wait)
+        qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
+                         pos=tree.visualItemRect(root.child(1)).center())
+        assert db.load(key).steps[0].children[0].otherwise
+        view.copy_selected()
+        root = view.items[branch.id]
+        yes, no = root.child(0), root.child(1)
+        yes.addChild(no.takeChild(0))
+        view.sync_tree()
+        tree.setCurrentItem(view.items[branch.id].child(0).child(0))
+        view.paste_selected()
+        assert [s.otherwise for s in db.load(key).steps[0].children] == [False, False]
+        tree.setCurrentItem(view.items[branch.id])
+        view.add_step("wait", "else", {"duration": "0.1"})
+        view.start()
+        qtbot.waitUntil(lambda: not view.phase)
+        root = view.items[branch.id]
+        assert root.child(1).text(0) == "否   ✓"
+        assert root.child(0).child(0).text(1) == "跳过"
+        assert root.child(1).child(0).text(1) == "成功"
+    finally:
+        window.close()
+        assert window.worker.wait(5000)
 
 
 def test_previous_success():

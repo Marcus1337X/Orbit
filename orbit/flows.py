@@ -290,6 +290,7 @@ class RunEvent:
     name: str = ""
     time: str = field(default_factory=lambda: datetime.now().strftime("%H:%M:%S.%f")[:-3])
     variables: dict | None = None
+    branch: bool | None = None
 
 
 class FlowRun:
@@ -364,9 +365,9 @@ class FlowRun:
     def debug(self, message):
         self.emit(RunEvent("调试", message))
 
-    def report(self, step, state, message=""):
+    def report(self, step, state, message="", *, branch=None):
         snapshot = self.variables.copy() if state in ("执行中", "成功", "断点") else None
-        self.emit(RunEvent(state, message, step.id, step.name, variables=snapshot))
+        self.emit(RunEvent(state, message, step.id, step.name, variables=snapshot, branch=branch))
 
     async def execute(self, page):
         self.page = page
@@ -449,7 +450,10 @@ class FlowRun:
                 summary = str(output)[:500]
                 if step.kind == "keyboard" and params["action"] == "输入文本":
                     summary = f"已输入 {len(output)} 个字符"
-                self.report(step, "成功", f"{elapsed:.3f} 秒 · {summary}")
+                branch = value if step.kind == "if" else None
+                if branch is not None:
+                    summary = "条件成立" if branch else "条件不成立"
+                self.report(step, "成功", f"{elapsed:.3f} 秒 · {summary}", branch=branch)
                 return True, value
             except Exception as error:
                 reason = f"超时（{timeout:g} 秒）" if isinstance(error, TimeoutError) else str(error)

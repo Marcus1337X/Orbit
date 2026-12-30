@@ -1,10 +1,11 @@
 import asyncio
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QThread, Signal
 
 from .browser import Browsers
-from .environments import Environment, EnvironmentStore
+from .environments import PREVIEW_ID, Environment, EnvironmentStore
 from .flow_environment import FlowEnvironment
 from .flows import FlowRun, FlowStore, RunEvent
 from .picker import inspect_element, verify_element
@@ -27,6 +28,7 @@ class BrowserWorker(QThread):
         self.browsers = Browsers(kernel, store, self.browser_exited)
         self.flow = None
         self.picker = None
+        self.preview_dir = None
 
     def run(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -44,7 +46,10 @@ class BrowserWorker(QThread):
             await asyncio.wait([self.picker])
         await asyncio.gather(*self.tasks)
         try:
-            await self.browsers.close()
+            try:
+                await self.browsers.close()
+            finally:
+                await self.clear_preview()
         except Exception as error:
             self.failed.emit(0, "close", str(error))
 
@@ -151,9 +156,22 @@ class BrowserWorker(QThread):
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
+    async def clear_preview(self):
+        if self.preview_dir is not None:
+            directory, self.preview_dir = self.preview_dir, None
+            await asyncio.to_thread(directory.cleanup)
+
     async def execute(self, action: str, env: Environment) -> None:
         try:
-            if action in ("generate", "start"):
+            if env.id == PREVIEW_ID and action == "start":
+                self.preview_dir = TemporaryDirectory(prefix="Orbit-preview-")
+                try:
+                    await self.browsers.start(env, profile=Path(self.preview_dir.name) / "profile")
+                except Exception:
+                    await self.clear_preview()
+                    raise
+                self.changed.emit(env.id, "running", None)
+            elif action in ("generate", "start"):
                 generate = action == "generate"
                 values = await self.browsers.start(env, generate=generate)
                 if generate:
@@ -166,6 +184,8 @@ class BrowserWorker(QThread):
                 self.changed.emit(env.id, "stopped" if generate else "running", values)
             elif action == "stop":
                 await self.browsers.stop(env.id)
+                if env.id == PREVIEW_ID:
+                    await self.clear_preview()
                 self.changed.emit(env.id, "stopped", None)
             elif action == "reset":
                 await asyncio.to_thread(self.store.reset, env.id)
@@ -178,7 +198,20 @@ class BrowserWorker(QThread):
             self.changed.emit(env.id, state, None)
             self.failed.emit(env.id, action, str(error))
 
+    async def preview_exited(self):
+        try:
+            await self.clear_preview()
+        except OSError as error:
+            self.failed.emit(PREVIEW_ID, "close", str(error))
+        finally:
+            self.changed.emit(PREVIEW_ID, "exited", None)
+
     def browser_exited(self, env_id: int) -> None:
+        if env_id == PREVIEW_ID:
+            task = self.loop.create_task(self.preview_exited())
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+            return
         if self.flow and self.flow.environment.selected and self.flow.environment.selected.id == env_id:
             self.flow.stop("浏览器异常退出")
             return

@@ -100,10 +100,10 @@ QPushButton#flowButton:disabled { color: #8994a3; background: #e8ecf0; }
 QPushButton#tool { padding: 0; border: none; background: transparent; min-height: 0; border-radius: 5px; }
 QPushButton#tool:hover { background: #e2e8f0; }
 QFrame#flowListBar QPushButton#flowButton { padding: 2px 1px; font-size: 13px; }
-QTreeWidget { border: none; outline: none; font-size: 14px; }
+QTreeWidget { selection-background-color: transparent; background: #f7f8fa; border: none; outline: none; font-size: 14px; }
 QTreeWidget::item { margin: 3px 0; padding: 0 6px; border: none; }
-QTreeWidget::item:hover { background: #f3f5f8; }
-QTreeWidget::item:selected { background: #e4edf5; color: #233a52; }
+QTreeWidget::item:hover { color: #0f172a; }
+QTreeWidget::item:selected { background: transparent; color: #233a52; }
 QWidget#flowView QListWidget::item { padding: 0 12px; }
 QWidget#flowView QListWidget::item:selected { color: #233a52; }
 QPlainTextEdit { background: #fafbfc; border: 1px solid #e2e5e9; padding: 6px; font-size: 14px; }

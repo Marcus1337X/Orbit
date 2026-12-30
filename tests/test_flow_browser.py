@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -6,6 +7,54 @@ from conftest import browser_pids, local_origin
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowStore, Step
 from orbit.window import MainWindow
+
+
+def test_empty_list_preview(qtbot, kernel, tmp_path):
+    from PySide6.QtWidgets import QLineEdit
+    from orbit.environments import PREVIEW_ID
+
+    store = EnvironmentStore(tmp_path)
+    create = Step.new("environment")
+    launch = Step.new("environment")
+    launch.inputs["action"] = "启动环境"
+    mouse = Step.new("mouse")
+    FlowStore(store).save(Flow("预览", [create, launch, mouse]))
+    window = MainWindow(kernel, store)
+    worker = window.worker
+    try:
+        window.show()
+        window.title_bar.tabs[1].click()
+        view = window.flows
+        view.tree.setCurrentItem(view.items[mouse.id])
+        assert view.preview.isVisible() and view.preview.isEnabled()
+        view.preview.click()
+        qtbot.waitUntil(lambda: window.states.get(PREVIEW_ID) == "running", timeout=90000)
+        assert not store.list() and not view.run_button.isEnabled()
+        directory = worker.preview_dir.name
+        page = worker.browsers.contexts[PREVIEW_ID].pages[0]
+        with local_origin() as origin:
+            async def prepare():
+                await page.goto(origin)
+                await page.set_content('<button id="save">Save</button>')
+
+            ready = asyncio.run_coroutine_threadsafe(prepare(), worker.loop)
+            qtbot.waitUntil(ready.done, timeout=20000)
+            ready.result()
+            field = view.params.findChild(QLineEdit, "input_selector")
+            field.setText("#save")
+            view.pick("验证", field)
+            qtbot.waitUntil(lambda: not view.phase, timeout=10000)
+            assert view.summary.text() == "验证通过"
+            view.tree.setCurrentItem(view.items[create.id])
+            assert view.preview.isVisible() and view.preview.text() == "关闭环境"
+            view.preview.click()
+            qtbot.waitUntil(window.browser_available, timeout=30000)
+            assert not Path(directory).exists()
+            assert not worker.browsers.contexts and not store.list()
+            assert view.run_button.isEnabled()
+    finally:
+        window.close()
+        qtbot.waitUntil(lambda: not worker.isRunning(), timeout=40000)
 
 
 @pytest.mark.parametrize("headless", [False, True])

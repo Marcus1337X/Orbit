@@ -139,8 +139,3 @@ QWidget#flowView[wide="true"] QFrame#paramCard QDoubleSpinBox QLineEdit {
     border: none; padding: 0; min-height: 0;
 }
 QWidget#flowView[wide="true"] QFrame#paramCard QPlainTextEdit { min-height: 104px; }
-
-QDialog#stepDialog, QWidget#catalog { background: #f2f5f9; }
-QPushButton#nodeChoice { border: 1px solid #dbe1eb; background: white; border-radius: 8px; padding: 0 3px; }
-QPushButton#nodeChoice:hover, QPushButton#nodeChoice:focus { border-color: #5084ff; background: #edf4ff; color: #1656dc; }
-QPushButton#nodeChoice:pressed { background: #dceaff; }

@@ -258,7 +258,7 @@ class FlowView(QWidget):
         self.single_button = button("单步", "step-forward", self.single)
         self.pause_button = button("暂停", "pause", self.pause)
         self.stop_button = button("停止", "square", self.stop)
-        self.add = button("步骤", "plus", lambda: self.add_menu())
+        self.add = button("步骤", "plus", self.add_menu)
         self.scripts = button("脚本", "code-xml", self.edit_scripts)
         self.scripts.setToolTip("管理和测试 Python 脚本，返回的内容可供键盘输入。")
         self.variables = button("变量", "variable", lambda: self.edit_flow("变量"))
@@ -838,66 +838,20 @@ class FlowView(QWidget):
         self.commit()
         self.render(selected)
 
-    def step_dialog(self, position):
-        dialog = QDialog(self, objectName="stepDialog")
-        titles = {"append": "添加步骤", "before": "向前插入", "after": "向后插入",
-                  "child": "添加子步骤", "else": "否 · 添加步骤"}
-        title = titles[position]
-        if position == "child" and self.current_step().kind == "if":
-            title = "是 · 添加步骤"
-        dialog.setWindowTitle(title)
-        outer = QVBoxLayout(dialog)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        header = TitleBar(dialog, "plus")
-        outer.addWidget(header)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.Shape.NoFrame)
-        body = QWidget(objectName="catalog")
-        layout = QVBoxLayout(body)
-        wide = self.width() >= 1300
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(14 if wide else 10)
-        columns = 7 if self.width() >= 900 else 6
-
-        def choose(kind, preset):
-            dialog.accept()
-            self.add_step(kind, position, preset)
-
+    def node_actions(self, menu, position):
         for category, entries in CATALOG.items():
-            row = QHBoxLayout()
-            row.setSpacing(14)
-            title = QLabel(category, objectName="groupTitle")
-            title.setFixedWidth(84 if wide else 70)
-            title.setFixedHeight(42 if wide else 34)
-            row.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
-            grid = QGridLayout()
-            grid.setSpacing(8)
-            for column in range(columns):
-                grid.setColumnStretch(column, 1)
-            for index, (name, kind, preset, hint) in enumerate(entries):
-                item = QPushButton(name, objectName="nodeChoice")
-                item.setProperty("category", category)
-                item.setToolTip(hint)
-                item.setAutoDefault(False)
-                item.setCursor(Qt.CursorShape.PointingHandCursor)
-                item.setFixedHeight(42 if wide else 34)
-                item.clicked.connect(lambda _, k=kind, p=preset: choose(k, p))
-                grid.addWidget(item, *divmod(index, columns))
-            row.addLayout(grid, 1)
-            layout.addLayout(row)
-        layout.addStretch()
-        area.setWidget(body)
-        outer.addWidget(area)
-        dialog.setFixedSize(min(self.width() - 40, 1120 if wide else 900),
-                            min(self.window().height() - 32, body.sizeHint().height() + header.height() + 4))
-        return dialog
+            group = menu.addMenu(icon(NODES[entries[0][1]].icon), category)
+            group.setToolTipsVisible(True)
+            for title, kind, preset, help_text in entries:
+                action = group.addAction(title)
+                action.setToolTip(help_text)
+                action.triggered.connect(lambda checked=False, k=kind, p=preset: self.add_step(k, position, p))
 
-    def add_menu(self, position="append"):
-        dialog = self.step_dialog(position)
-        dialog.exec()
-        dialog.deleteLater()
+    def add_menu(self):
+        menu = QMenu(self)
+        self.node_actions(menu, "append")
+        menu.exec(self.add.mapToGlobal(self.add.rect().bottomLeft()))
+        menu.deleteLater()
 
     def history_menu(self, menu):
         menu.addSeparator()
@@ -910,7 +864,11 @@ class FlowView(QWidget):
         if self.phase or otherwise is None:
             return
         self.tree.setCurrentItem(item.parent())
-        self.add_menu("else" if otherwise else "child")
+        menu = QMenu(self)
+        self.node_actions(menu, "else" if otherwise else "child")
+        rect = self.tree.visualItemRect(item)
+        menu.exec(self.tree.viewport().mapToGlobal(rect.bottomLeft()))
+        menu.deleteLater()
 
     def step_menu(self, point):
         item = self.tree.itemAt(point)
@@ -937,10 +895,10 @@ class FlowView(QWidget):
         start.triggered.connect(lambda: self.start(step.id))
         menu.addSeparator()
         if step.kind == "if":
-            menu.addAction("是 · 添加步骤", lambda: self.add_menu("child"))
-            menu.addAction("否 · 添加步骤", lambda: self.add_menu("else"))
+            self.node_actions(menu.addMenu("是"), "child")
+            self.node_actions(menu.addMenu("否"), "else")
         elif step.kind != "control":
-            menu.addAction("添加子步骤", lambda: self.add_menu("child"))
+            self.node_actions(menu.addMenu("添加子步骤"), "child")
         if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
             def switch_branch():
                 step.otherwise = not step.otherwise
@@ -949,7 +907,7 @@ class FlowView(QWidget):
                 self.render(step.id)
             menu.addAction("改为是" if step.otherwise else "改为否", switch_branch)
         for label, pos in (("向前插入", "before"), ("向后插入", "after")):
-            menu.addAction(label, lambda checked=False, p=pos: self.add_menu(p))
+            self.node_actions(menu.addMenu(label), pos)
         menu.addAction("独立设置", lambda: self.edit_settings(step))
         menu.addAction("移除断点" if step.breakpoint else "设置断点", self.toggle_breakpoint)
         menu.addAction("复制", self.copy_selected)

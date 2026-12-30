@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Parameter, Step
@@ -210,19 +210,20 @@ def test_step_catalog(qtbot, tmp_path):
         window.show()
         window.title_bar.tabs[1].click()
         view = window.flows
-        dialog = view.step_dialog("append")
-        categories = dialog.findChildren(QLabel, "groupTitle")
-        buttons = dialog.findChildren(QPushButton, "nodeChoice")
+        menu = QMenu(view)
+        view.node_actions(menu, "append")
+        categories = menu.actions()
         assert [a.text() for a in categories] == [
             "环境管理", "网页操作", "等待控制", "鼠标操作", "键盘操作", "数据获取", "条件判断", "循环控制"]
-        assert [a.text() for a in buttons[:5]] == [
+        assert [a.text() for a in categories[0].menu().actions()] == [
             "创建环境", "启动环境", "停止环境", "重置环境", "销毁环境"]
-        assert len(buttons) == 54
+        assert [len(a.menu().actions()) for a in categories[1:]] == [13, 7, 6, 3, 7, 9, 4]
         for category in categories:
-            for action in (b for b in buttons if b.property("category") == category.text()):
+            assert category.menu().toolTipsVisible()
+            for action in category.menu().actions():
                 title = action.text()
                 assert len(title) == 4 and action.toolTip() != title
-                action.click()
+                action.trigger()
                 assert view.current_step().name == title
                 panel = view.params.widget()
                 assert view.name_edit.isVisible() and not view.name_edit.isReadOnly()
@@ -265,7 +266,7 @@ def test_step_catalog(qtbot, tmp_path):
                     assert [b.text() for b in mode] == ["元素", "视觉"]
                     mode[1].click()
                     assert view.params.widget().findChild(QLineEdit, "input_visual").placeholderText()
-        assert len(view.steps) == len(buttons)
+        assert len(view.steps) == sum(len(a.menu().actions()) for a in categories)
     finally:
         window.close()
         assert window.worker.wait(5000)

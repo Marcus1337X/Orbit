@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Step
@@ -25,8 +25,9 @@ def test_branch_groups(qtbot, tmp_path):
         assert [root.child(i).text(0) for i in range(2)] == ["是", "否"]
 
         def add_wait():
-            dialog = QApplication.activeModalWidget()
-            next(b for b in dialog.findChildren(QPushButton, "nodeChoice") if b.text() == "固定时间").click()
+            menu = QApplication.activePopupWidget()
+            menu.actions()[2].menu().actions()[0].trigger()
+            menu.close()
 
         QTimer.singleShot(0, add_wait)
         qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,

@@ -885,7 +885,7 @@ class MainWindow(QMainWindow):
             self.reload()
             return
         self.states[env_id] = state
-        if state in ("stopped", "exited") and self.flows.preview_env == env_id:
+        if state in ("stopped", "exited") and self.flows.preview_env and self.flows.preview_env.id == env_id:
             self.flows.preview_env = None
         if env_id == PREVIEW_ID:
             self.refresh_detail()

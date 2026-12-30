@@ -15,7 +15,7 @@ class BrowserWorker(QThread):
     changed = Signal(int, str, object)
     failed = Signal(int, str, str)
     progress = Signal(object)
-    flow_finished = Signal(str)
+    flow_finished = Signal(str, object)
     environment_changed = Signal(int)
     picked = Signal(str, str)
 
@@ -153,7 +153,10 @@ class BrowserWorker(QThread):
         finally:
             run.task = None
             try:
-                await run.environment.stop()
+                if result == "完成":
+                    run.environment.detach()
+                else:
+                    await run.environment.stop()
             except Exception as error:
                 self.progress.emit(RunEvent("失败", str(error)))
                 result = "失败"
@@ -161,7 +164,7 @@ class BrowserWorker(QThread):
             self.environment_changed.emit(0)
             for key in self.browsers.contexts:
                 self.changed.emit(key, "running", None)
-            self.flow_finished.emit(result)
+            self.flow_finished.emit(result, run.environment.running)
 
     def schedule(self, action: str, env: Environment) -> None:
         task = self.loop.create_task(self.execute(action, env))

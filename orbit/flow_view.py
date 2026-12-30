@@ -1396,9 +1396,9 @@ class FlowView(QWidget):
             self.main.browser_changed(env.id, "stopping", None)
             self.main.worker.submit("stop", env)
         elif self.main.browser_available():
-            self.preview_env = env.id
+            self.preview_env = replace(env, headless=False)
             self.main.browser_changed(env.id, "starting", None)
-            self.main.worker.submit("start", replace(env, headless=False))
+            self.main.worker.submit("start", self.preview_env)
 
     def pick(self, action, field):
         rule = field.text().strip() if action == "验证" else ""
@@ -1413,7 +1413,7 @@ class FlowView(QWidget):
             else:
                 self.summary.setText("请等待环境就绪")
             return
-        if env.headless and self.preview_env != env.id:
+        if env.headless:
             self.summary.setText("请先关闭无头环境，再从这里打开")
             return
         self.pick_field = field
@@ -1441,8 +1441,8 @@ class FlowView(QWidget):
         self.main.activateWindow()
 
     def preview_target(self):
-        if self.main.state(self.temporary) in ("starting", "running", "stopping"):
-            return self.temporary
+        if self.preview_env and self.main.state(self.preview_env) in ("starting", "running", "stopping"):
+            return self.preview_env
         return next((env for env in self.main.environments.values()
                      if self.main.state(env) == "running"), self.main.current() or self.temporary)
 
@@ -1460,7 +1460,7 @@ class FlowView(QWidget):
         self.sidebar.setEnabled(not busy)
         self.preferences.setEnabled(bool(self.flow) and not busy)
         self.scripts.setEnabled(not busy)
-        preview_open = self.preview_env == env.id and state in ("starting", "running", "stopping")
+        preview_open = env is self.preview_env
         self.preview.setVisible(self.has_selector or preview_open)
         self.preview.setText({"starting": "启动中", "stopping": "关闭中", "running": "关闭环境"}.get(state, "打开环境"))
         self.preview.setToolTip("打开临时浏览器用于拾取，关闭后清除临时数据。" if
@@ -1571,7 +1571,8 @@ class FlowView(QWidget):
         parts = (event.time, event.name, event.state, event.message)
         self.logs.appendPlainText("   ".join(part for part in parts if part))
 
-    def finished(self, result):
+    def finished(self, result, running):
+        self.preview_env = running
         self.phase = ""
         for key, item in self.items.items():
             with QSignalBlocker(self.tree):

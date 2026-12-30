@@ -98,7 +98,16 @@ def test_flow_browser(qtbot, kernel, tmp_path, headless):
             qtbot.waitUntil(lambda: not view.phase, timeout=30000)
             assert view.summary.text() == "完成", view.logs.toPlainText()
             assert origin + "/next" in view.logs.toPlainText()
-            assert window.browser_available() and not worker.browsers.contexts
+            env, = store.list()
+            assert window.state(env) == "running"
+            assert not window.browser_available() and not view.run_button.isEnabled()
+            assert view.preview.isVisible() and view.preview.text() == "关闭环境"
+            assert view.preview_target().headless == headless
+            context = worker.browsers.contexts[env.id]
+            assert context.pages[0].url == origin + "/next"
+            view.preview.click()
+            qtbot.waitUntil(window.browser_available, timeout=30000)
+            assert not worker.browsers.contexts and view.run_button.isEnabled()
             assert bool(store.list()[0].headless) != headless
 
             view.flow.steps[2].enabled = False

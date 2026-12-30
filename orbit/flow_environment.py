@@ -34,14 +34,21 @@ class FlowEnvironment:
         self.store = store
         self.notify = notify
         self.selected = None
+        self.running = None
         self.created = set()
+
+    def detach(self):
+        for page, handler in self.run.dialogs.items():
+            page.remove_listener("dialog", handler)
+        self.run.dialogs.clear()
+        self.run.page = None
 
     async def stop(self):
         env = self.selected
         if env and env.id in self.browsers.contexts:
             await self.browsers.stop(env.id)
-        self.run.page = None
-        self.run.dialogs.clear()
+        self.running = None
+        self.detach()
 
     async def apply(self, action, name="", mode="", launch=""):
         store = self.store
@@ -65,6 +72,7 @@ class FlowEnvironment:
         elif action == "启动环境":
             target = env if launch == "跟随环境" else replace(env, headless=launch == "无头")
             values = await self.browsers.start(target, workflow=True)
+            self.running = target
             store.save_fingerprint(env.id, values)
             self.run.page = self.browsers.contexts[env.id].pages[0]
             self.run.pointer = (0, 0)

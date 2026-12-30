@@ -1,6 +1,10 @@
+import asyncio
 import re
-from contextlib import asynccontextmanager
-from time import monotonic
+from contextlib import AsyncExitStack, asynccontextmanager
+from random import Random
+from time import perf_counter
+
+from .trajectory import plan
 
 
 ACTIONS = ("左键", "右键", "双击", "悬停", "滚动", "拖拽")
@@ -125,72 +129,151 @@ async def element_point(page, rule, point=None, *, scroll=True):
     return tuple(result)
 
 
-# 保留识别时的命中对象，悬停触发遮挡、位置或文字变化时禁止继续点击。
-VISUAL_CHECKS = f"""points => {{
-    const hit = {HIT_TEST};
-    return points.map(point => {{
-        const el = document.elementFromPoint(...point);
-        if (!el || !hit(el, point)) throw Error("目标文字所在位置不可操作");
-        const rect = el.getBoundingClientRect(), text = el.textContent;
-        return () => {{
-            const now = el.getBoundingClientRect();
-            return el.isConnected && el.textContent === text &&
-                now.x === rect.x && now.y === rect.y && now.width === rect.width && now.height === rect.height &&
-                document.elementFromPoint(...point) === el && !!hit(el, point);
-        }};
-    }});
+# 反馈时同时检查原对象、实际命中点和视窗，避免重排后点击同名替代元素。
+_GEOMETRY = f"""(el, point) => {{
+    const pos = ({HIT_TEST})(el, point);
+    if (!pos) return null;
+    const r = el.getBoundingClientRect();
+    return [pos, [Math.min(innerWidth, r.right) - Math.max(0, r.left),
+                  Math.min(innerHeight, r.bottom) - Math.max(0, r.top)],
+            [innerWidth, innerHeight]];
 }}"""
+
+
+@asynccontextmanager
+async def element_target(page, rule, scroll):
+    await element_point(page, rule, scroll=scroll)
+    locator = page.locator(rule)
+    original = await locator.element_handle(timeout=1000)
+
+    async def read(point=None):
+        result = await locator.evaluate_all(f"""(els, [original, point]) =>
+            els.length === 1 && els[0] === original && ({_GEOMETRY})(original, point)""",
+                                            [original, point])
+        if not result:
+            raise ValueError("目标已变化、被遮挡或定位不唯一")
+        return result
+
+    try:
+        yield read
+    finally:
+        await original.dispose()
+
+
+# 文字随原对象移动时才重新识别，静止期间仅核对目标位置和内容。
+_VISUAL_TARGET = f"""point => {{
+    const el = document.elementFromPoint(...point);
+    if (!el) throw Error("未找到文字所在元素");
+    const text = el.textContent;
+    let rect = el.getBoundingClientRect();
+    return ([check, replacement]) => {{
+        if (!el.isConnected || el.textContent !== text) return null;
+        const now = el.getBoundingClientRect();
+        if (replacement) {{
+            point = replacement;
+            rect = now;
+        }} else if (now.x !== rect.x || now.y !== rect.y ||
+                   now.width !== rect.width || now.height !== rect.height) {{
+            return check ? null : "moved";
+        }}
+        const p = check || point;
+        if (document.elementFromPoint(...p) !== el) return null;
+        return ({_GEOMETRY})(el, p);
+    }};
+}}"""
+
+
+@asynccontextmanager
+async def visual_target(page, text, point):
+    from .visual import visual_points
+
+    handle = await page.evaluate_handle(_VISUAL_TARGET, point)
+
+    async def read(check=None):
+        result = await handle.evaluate("(read, args) => read(args)", [check, None])
+        if result == "moved":
+            updated, = await visual_points(page, [text])
+            result = await handle.evaluate("(read, args) => read(args)", [None, updated])
+        if not result:
+            raise ValueError("目标文字所在位置已变化或被遮挡")
+        return result
+
+    try:
+        yield read
+    finally:
+        await handle.dispose()
 
 
 @asynccontextmanager
 async def mouse_targets(page, mode, drag, values):
     if mode == "元素":
-        source = await element_point(page, values["selector"])
-        end = await element_point(page, values["target"], scroll=False) if drag else source
-
-        async def verify(target=False):
-            if target:
-                await element_point(page, values["target"], end)
-            else:
-                await element_point(page, values["selector"], source)
-
+        targets = [element_target(page, values["selector"], True)]
         if drag:
-            await verify()
-        yield source, end, verify
-        return
-
-    from .visual import visual_points
-
-    texts = [values["visual"]]
-    if drag:
-        texts.append(values["visual_target"])
-    points = await visual_points(page, texts)
-    checks = await page.evaluate_handle(VISUAL_CHECKS, points)
-
-    async def verify(target=False):
-        if not await checks.evaluate("(checks, index) => checks[index]()", int(target)):
-            raise ValueError("目标文字所在位置已变化，请重新识别")
-
-    try:
-        yield points[0], points[-1], verify
-    finally:
-        await checks.dispose()
+            targets.append(element_target(page, values["target"], False))
+    else:
+        from .visual import visual_points
+        texts = [values["visual"]]
+        if drag:
+            texts.append(values["visual_target"])
+        points = await visual_points(page, texts)
+        targets = [visual_target(page, text, pt) for text, pt in zip(texts, points, strict=True)]
+    async with AsyncExitStack() as stack:
+        yield [await stack.enter_async_context(target) for target in targets]
 
 
-async def move_pointer(run, end, duration=300, cancelled=None):
-    x, y = run.pointer
-    dx, dy = end[0] - x, end[1] - y
-    count = max(1, (duration + 15) // 16)
-    started = monotonic()
-    for index in range(1, count + 1):
-        remaining = duration * index / count - (monotonic() - started) * 1000
-        if remaining > 0:
-            await run.delay(remaining)
+async def move_pointer(run, target, *, cancelled=None):
+    """按计划时间推进，暂停或调度延迟后不补发积压的移动事件。"""
+    end, size, viewport = await target()
+    start = complex(*run.pointer)
+    rng = Random()
+    motion = await asyncio.to_thread(plan, start, complex(*end), size, viewport, rng)
+    elapsed = 0.
+    feedback = min(.12, motion.duration / 2)
+    corrections = 0
+    tick = perf_counter()
+    while True:
         if cancelled and cancelled():
             return
-        pos = end if index == count else (x + dx * index / count, y + dy * index / count)
-        await run.page.mouse.move(*pos)
-        run.pointer = pos
+        at = min(motion.duration, elapsed + .016)
+        wait = at - elapsed - (perf_counter() - tick)
+        if wait > 0 or run.paused.is_set():
+            await run.delay(max(.001, wait) * 1000)
+        if cancelled and cancelled():
+            return
+        tick = perf_counter()
+        pos = motion.position(at)
+        await run.page.mouse.move(pos.real, pos.imag)
+        run.pointer = (pos.real, pos.imag)
+        elapsed = at
+        finished = elapsed >= motion.duration
+        if not finished and elapsed < feedback:
+            continue
+        if cancelled:
+            if finished:
+                return
+            continue
+        point, dimensions, current_view = await target()
+        if current_view != viewport:
+            raise ValueError("移动期间视窗尺寸发生变化")
+        feedback = elapsed + .1
+        # 容许小于目标短边 5% 的移动，最终仍按指针实际落点核验。
+        tolerance = min(2., min(dimensions) * .05)
+        if abs(complex(*point) - motion.end) <= tolerance:
+            if finished:
+                await target(run.pointer)
+                return
+            continue
+        if corrections >= 3:
+            raise ValueError("目标持续移动，请等待页面稳定")
+        updated = await asyncio.to_thread(motion.redirect, elapsed, complex(*point), dimensions, viewport, rng)
+        if updated is None:
+            # 当前速度与边界不允许立即转向，沿原曲线到下一采样点再求解。
+            feedback = elapsed
+            continue
+        motion = updated
+        elapsed = 0.
+        feedback = min(.1, motion.duration / 2)
+        corrections += 1
 
 
 async def click(run, action, source, verify):
@@ -223,7 +306,11 @@ async def click(run, action, source, verify):
                 break
             await run.delay(wait)
             if not interrupted() and (x, y) != source:
-                await move_pointer(run, (x, y), 100, interrupted)
+                async def nearby():
+                    viewport = await page.evaluate("[innerWidth, innerHeight]")
+                    return (x, y), (48, 48), viewport
+
+                await move_pointer(run, nearby, cancelled=interrupted)
     finally:
         page.remove_listener("framenavigated", changed)
 
@@ -239,32 +326,33 @@ async def mouse_action(run, action, mode="元素", **values):
         if not values.get("selector"):
             await page.evaluate("([x, y]) => window.scrollBy({left:x, top:y, behavior:'instant'})", [dx, dy])
             return action
-    async with mouse_targets(page, mode, drag, values) as (source, end, verify):
+    async with mouse_targets(page, mode, drag, values) as targets:
+        await move_pointer(run, targets[0])
+        source = run.pointer
+
+        async def verify():
+            await targets[0](source)
+
         if drag:
-            await move_pointer(run, source, 0)
+            await targets[1]()
             await verify()
-            await verify(target=True)
             try:
                 await mouse.down()
-                await verify(target=True)
-                await move_pointer(run, end)
+                await move_pointer(run, targets[1])
                 # HTML5 拖放要求目标收到 dragover 后才能释放。
-                await mouse.move(*end)
-                await verify(target=True)
+                await mouse.move(*run.pointer)
+                await targets[1](run.pointer)
             except BaseException:
                 if not page.is_closed():
                     await page.keyboard.press("Escape")
-                    await move_pointer(run, source, 0)
+                    await mouse.move(*source)
+                    run.pointer = source
                 raise
             finally:
                 if not page.is_closed():
                     await mouse.up()
-        else:
-            await move_pointer(run, source)
-            if action in ("左键", "双击", "右键"):
-                await click(run, action, source, verify)
-            else:
-                await verify()
-                if action == "滚动":
-                    await mouse.wheel(dx, dy)
+        elif action in ("左键", "双击", "右键"):
+            await click(run, action, source, verify)
+        elif action == "滚动":
+            await mouse.wheel(dx, dy)
     return action

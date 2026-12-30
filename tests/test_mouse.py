@@ -90,16 +90,18 @@ def test_mouse_form(tmp_path, qtbot):
 
 
 def test_hover_stays_on_target(monkeypatch):
-    async def locate(page, rule, point=None, **options):
-        assert rule == "#target"
-        return 142, 32
+    from contextlib import asynccontextmanager
 
-    monkeypatch.setattr("orbit.mouse.element_point", locate)
+    @asynccontextmanager
+    async def locate(page, rule, scroll):
+        assert rule == "#target"
+        async def read(point=None):
+            return (142, 32), (40, 20), (500, 500)
+        yield read
+
+    monkeypatch.setattr("orbit.mouse.element_target", locate)
 
     class Page:
-        async def evaluate(self, expression):
-            return 500, 500
-
         async def move(self, x, y):
             self.last = x, y
 

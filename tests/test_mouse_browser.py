@@ -112,6 +112,29 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
         assert (await act("左键"))[0] == "失败"
         assert await events() == before
 
+        # 指针移动期间让同一个按钮移位，随后以同名新按钮替换，分别检查修正与拒绝。
+        await page.set_content("""
+            <button id="source" style="position:absolute;left:400px;top:230px;width:96px;height:40px">Start</button>
+            <script>
+            window.events = [];
+            document.addEventListener('click', e => events.push(e.target.id));
+            document.addEventListener('mousemove', () => {
+                document.querySelector('#source').style.left = '520px';
+            }, {once:true});
+            </script>
+        """)
+        moving = Step.new("mouse")
+        moving.inputs.update(selector="#source", action="悬停")
+        runner = FlowRun(Flow("移位", [moving]), lambda _: None)
+        assert await runner.execute(page) == "完成"
+        assert runner.pointer == pytest.approx((568, 250), abs=1)
+        await page.evaluate("""document.addEventListener('mousemove', () => {
+            const target = document.querySelector('#source');
+            target.replaceWith(target.cloneNode(true));
+        }, {once:true})""")
+        assert (await act("左键"))[0] == "失败"
+        assert not await events()
+
     async def run():
         store = EnvironmentStore(tmp_path)
         key = store.create("鼠标", headless)

@@ -193,7 +193,9 @@ def test_step_catalog(qtbot, tmp_path):
         categories = menu.actions()
         assert [a.text() for a in categories] == [
             "环境管理", "网页操作", "等待控制", "鼠标操作", "键盘操作", "数据获取", "条件判断", "循环控制"]
-        assert [len(a.menu().actions()) for a in categories] == [6, 13, 5, 6, 3, 5, 8, 4]
+        assert [a.text() for a in categories[0].menu().actions()] == [
+            "创建环境", "启动环境", "停止环境", "重置环境", "销毁环境"]
+        assert [len(a.menu().actions()) for a in categories[1:]] == [13, 5, 6, 3, 5, 8, 4]
         for category in categories:
             assert category.menu().toolTipsVisible()
             for action in category.menu().actions():
@@ -229,7 +231,7 @@ def test_step_catalog(qtbot, tmp_path):
                     assert panel.findChild(QLineEdit, "input_visual").placeholderText()
                 view.tabs.setCurrentIndex(1)
                 assert view.name_edit.isVisible()
-        assert len(view.steps) == 50
+        assert len(view.steps) == sum(len(a.menu().actions()) for a in categories)
     finally:
         window.close()
         assert window.worker.wait(5000)

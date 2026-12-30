@@ -65,7 +65,6 @@ NODES = {
         "action": Parameter("操作", "创建环境", str, ENV_ACTIONS),
         "name": Parameter("环境名称", "", str),
         "mode": Parameter("运行方式", "有头", str, ("有头", "无头")),
-        "match": Parameter("环境名称", "", required),
         "launch": Parameter("运行方式", "跟随环境", str, ("跟随环境", "有头", "无头")),
     }, environment_action, environment_fields),
     "open": Node("打开网页", "globe", {"url": Parameter("网页地址", "https://www.google.com/", web_url)}, open_url),

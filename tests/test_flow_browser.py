@@ -12,7 +12,6 @@ from orbit.window import MainWindow
 def test_flow_browser(qtbot, kernel, tmp_path, headless):
     before = browser_pids(kernel)
     store = EnvironmentStore(tmp_path)
-    env_id = store.create("浏览", not headless)
     with local_origin() as origin:
         first = Step.new("open")
         first.inputs["url"] = "{{站点}}"
@@ -21,11 +20,11 @@ def test_flow_browser(qtbot, kernel, tmp_path, headless):
         wait.inputs["duration"] = "0.1"
         last = Step.new("open")
         last.inputs["url"] = "{{当前网址}}next"
-        use = Step.new("environment")
-        use.inputs.update(action="使用已有环境", match="浏览")
+        create = Step.new("environment")
+        create.inputs.update(mode="有头" if headless else "无头")
         launch = Step.new("environment")
         launch.inputs.update(action="启动环境", launch="无头" if headless else "有头")
-        FlowStore(store).save(Flow("测试", [use, launch, first, wait, last], {"站点": origin}))
+        FlowStore(store).save(Flow("测试", [create, launch, first, wait, last], {"站点": origin}))
         window = MainWindow(kernel, store)
         view = window.flows
         worker = window.worker
@@ -56,14 +55,14 @@ def test_flow_browser(qtbot, kernel, tmp_path, headless):
             view.flow.steps[2].enabled = False
             view.flow.steps[3].inputs["duration"] = "60"
             view.flow.steps[3].timeout = 90
-            view.start(use.id)
+            view.start(create.id)
             qtbot.waitUntil(lambda: view.items[wait.id].text(1) == "执行中" or not view.phase, timeout=90000)
             assert view.phase == "运行中", view.logs.toPlainText()
             assert view.items[first.id].text(1) == "跳过"
             view.pause_button.click()
             qtbot.waitUntil(lambda: view.phase == "已暂停")
             if headless:
-                context = worker.browsers.contexts[env_id]
+                context, = worker.browsers.contexts.values()
                 closed = asyncio.run_coroutine_threadsafe(context.close(), worker.loop)
                 qtbot.waitUntil(closed.done, timeout=30000)
                 closed.result()

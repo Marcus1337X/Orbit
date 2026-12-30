@@ -14,9 +14,9 @@ def test_existing_data_protected(tmp_path):
     store.create("已有", False)
     flow = FlowRun(Flow("通用"), lambda _: None)
     session = FlowEnvironment(flow, None, store, lambda _: None)
-    asyncio.run(session.apply("使用已有环境", match="已有"))
-    for act in ("重置环境", "销毁环境"):
-        with pytest.raises(ValueError, match="本次创建"):
+    assert "match" not in Step.new("environment").inputs
+    for act in ("启动环境", "停止环境", "重置环境", "销毁环境"):
+        with pytest.raises(ValueError, match="请先创建环境"):
             asyncio.run(session.apply(act))
     assert store.list()[0].name == "已有"
 

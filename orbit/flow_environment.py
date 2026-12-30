@@ -4,7 +4,7 @@ from dataclasses import replace
 from .environments import suggested_name
 
 
-ENV_ACTIONS = ("创建环境", "使用已有环境", "启动环境", "停止环境", "重置环境", "销毁环境")
+ENV_ACTIONS = ("创建环境", "启动环境", "停止环境", "重置环境", "销毁环境")
 
 
 def environment_fields(values):
@@ -12,8 +12,6 @@ def environment_fields(values):
     keys = {"action"}
     if action == "创建环境":
         keys.update({"name", "mode"})
-    if action == "使用已有环境":
-        keys.add("match")
     if action == "启动环境":
         keys.add("launch")
     return keys
@@ -45,31 +43,25 @@ class FlowEnvironment:
         self.run.page = None
         self.run.dialogs.clear()
 
-    async def apply(self, action, name="", mode="", match="", launch=""):
+    async def apply(self, action, name="", mode="", launch=""):
         store = self.store
         env = self.selected
-        if action in ("创建环境", "使用已有环境"):
+        if action == "创建环境":
             if env and env.id in self.browsers.contexts:
                 raise ValueError("请先停止当前环境")
             existing = store.list()
-            if action == "创建环境":
-                key = store.create(name or suggested_name(existing), mode == "无头")
-                self.created.add(key)
-                env = next(item for item in store.list() if item.id == key)
-                self.selected = env
-                self.notify(key)
-                try:
-                    values = await self.browsers.start(env, generate=True)
-                    store.save_fingerprint(key, values)
-                finally:
-                    await self.stop()
-            else:
-                matches = [e for e in existing if e.number == match or e.name == match]
-                if len(matches) != 1:
-                    raise ValueError("未找到唯一匹配的环境")
-                self.selected = env = matches[0]
+            key = store.create(name or suggested_name(existing), mode == "无头")
+            self.created.add(key)
+            env = next(item for item in store.list() if item.id == key)
+            self.selected = env
+            self.notify(key)
+            try:
+                values = await self.browsers.start(env, generate=True)
+                store.save_fingerprint(key, values)
+            finally:
+                await self.stop()
         elif not env:
-            raise ValueError("请先添加创建环境或使用已有环境步骤")
+            raise ValueError("请先创建环境")
         elif action == "启动环境":
             target = env if launch == "跟随环境" else replace(env, headless=launch == "无头")
             values = await self.browsers.start(target, workflow=True)

@@ -189,6 +189,7 @@ class FlowView(QWidget):
         right = QVBoxLayout()
         right.setSpacing(0)
         layout.addLayout(right, 1)
+        self.build_controls(right)
         self.build_editor(right)
         self.build_log(right)
         window.worker.progress.connect(self.progress)
@@ -216,9 +217,9 @@ class FlowView(QWidget):
         self.names.itemDoubleClicked.connect(lambda _: self.edit_flow("命名"))
         left.addWidget(self.names, 1)
 
-    def build_controls(self, center):
+    def build_controls(self, parent):
         panel = QFrame(objectName="stepTools")
-        center.addWidget(panel)
+        parent.addWidget(panel)
         grid = QGridLayout(panel)
         grid.setContentsMargins(12, 10, 12, 10)
         grid.setSpacing(6)
@@ -243,10 +244,6 @@ class FlowView(QWidget):
         body = QHBoxLayout()
         body.setSpacing(0)
         parent.addLayout(body, 1)
-        center = QVBoxLayout()
-        center.setSpacing(0)
-        body.addLayout(center, 1)
-        self.build_controls(center)
         self.tree = StepTree({
             Qt.Key.Key_C: self.copy_selected,
             Qt.Key.Key_V: self.paste_selected,
@@ -259,7 +256,7 @@ class FlowView(QWidget):
         self.tree.itemChanged.connect(self.toggle_step)
         self.tree.customContextMenuRequested.connect(self.step_menu)
         self.tree.moved.connect(self.sync_tree)
-        center.addWidget(self.tree, 1)
+        body.addWidget(self.tree, 1)
         self.inspector = QFrame(objectName="inspector")
         self.inspector.setFixedWidth(272)
         body.addWidget(self.inspector)
@@ -1077,7 +1074,7 @@ class FlowView(QWidget):
                     browse.triggered.connect(choose_file)
                     edit.setToolTip("填写完整路径和文件名。保存时请使用新文件名。")
                 elif kind == "environment":
-                    edit.setToolTip("填写编号、唯一名称或变量。" if key == "match" else "创建时留空可自动命名。")
+                    edit.setToolTip("创建时留空可自动命名。")
                 elif key == "match":
                     edit.setToolTip("序号从 1 开始。标题和网址按包含的内容查找，只能匹配一个标签页。")
                 elif key == "prompt":
@@ -1103,7 +1100,7 @@ class FlowView(QWidget):
                 if key == "visual" and operation == "拖拽":
                     placeholder = "例如：文件"
                 elif key == "match":
-                    placeholder = "输入环境名称或编号" if kind == "environment" else "输入序号、标题或网址"
+                    placeholder = "输入序号、标题或网址"
                 elif key == "right" and data["test"] != "变量比较":
                     placeholder = "例如：login" if data["test"] == "网址包含内容" else "例如：操作成功"
                     edit.setToolTip("填写要查找的部分内容。也可通过右侧按钮选择已有变量。")

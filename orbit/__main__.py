@@ -13,7 +13,7 @@ from .window import MainWindow
 class OrbitStyle(QProxyStyle):
     def styleHint(self, hint, option=None, widget=None, returnData=None):
         if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
-            return 3000
+            return 1500
         if hint == QStyle.StyleHint.SH_ToolTip_FallAsleepDelay:
             return 0
         return super().styleHint(hint, option, widget, returnData)

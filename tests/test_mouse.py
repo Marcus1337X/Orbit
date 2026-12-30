@@ -63,7 +63,7 @@ def test_click_stops_when_navigating():
 
 def test_mouse_form(tmp_path, qtbot):
     style = OrbitStyle("Fusion")
-    assert style.styleHint(QStyle.StyleHint.SH_ToolTip_WakeUpDelay) == 3000
+    assert style.styleHint(QStyle.StyleHint.SH_ToolTip_WakeUpDelay) == 1500
     store = EnvironmentStore(tmp_path)
     step = Step.new("mouse")
     step.inputs["action"] = "拖拽"

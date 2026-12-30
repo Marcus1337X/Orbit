@@ -1,6 +1,6 @@
 from random import Random
 
-from .visual import screen_count, screen_lines
+from .visual import matching_lines, screen_count, screen_lines, visual_points
 
 WAIT_TYPES = ("固定时间", "区间时间", "元素出现", "元素消失", "文字出现", "文字消失", "页面加载")
 READ_TYPES = ("元素文本", "属性", "链接", "数量", "元素列表", "识别文字", "文字计数")
@@ -19,11 +19,11 @@ async def wait_for(run, condition, **params):
         raise ValueError("请先添加启动环境步骤")
     if condition == "页面加载":
         await run.page.wait_for_load_state("load", timeout=0)
-    elif condition in ("文字出现", "文字消失"):
+    elif "visual" in params:
         while True:
             await run.gate.wait()
             count = await screen_count(run.page, params["visual"])
-            if bool(count) == (condition == "文字出现"):
+            if bool(count) == condition.endswith("出现"):
                 break
             await run.delay(500)
     elif condition.startswith("元素"):
@@ -51,11 +51,30 @@ def read_fields(values):
     return keys
 
 
-async def read_data(run, read, selector=None, attribute=None, visual=None):
+async def read_data(run, read, selector=None, attribute=None, visual=None, mode="元素"):
     if read == "识别文字":
         return "\n".join(await screen_lines(run.page))
-    if read == "文字计数":
+    if read == "文字计数" or (mode == "视觉" and read == "数量"):
         return await screen_count(run.page, visual)
+    if mode == "视觉":
+        if read in ("元素列表", "元素文本"):
+            lines = await matching_lines(run.page, visual)
+            if read == "元素列表":
+                return lines
+            if len(lines) != 1:
+                raise ValueError("请指定能唯一匹配一行的文字")
+            return lines[0]
+        point, = await visual_points(run.page, [visual])
+        result = await run.page.evaluate("""([point, name]) => {
+            const el = document.elementFromPoint(...point);
+            if (!el) return null;
+            if (name === null) return el.closest('a[href], area[href]')?.href ?? null;
+            const owner = el.closest('a,button,label,[role="button"]');
+            return el.getAttribute(name) ?? owner?.getAttribute(name) ?? null;
+        }""", [point, attribute])
+        if result is None:
+            raise ValueError("目标文字所在元素没有指定属性或链接")
+        return result
     locator = run.page.locator(selector)
     if read == "数量":
         return await locator.count()

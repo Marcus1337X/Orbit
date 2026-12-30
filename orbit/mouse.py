@@ -15,10 +15,9 @@ DIRECTIONS = ("向下滚动", "向上滚动", "向左滚动", "向右滚动")
 def mouse_fields(inputs):
     if inputs["action"] == "滚动":
         return {"action", "direction", "amount", "selector"}
-    element = inputs["mode"] == "元素"
-    keys = {"action", "mode", "selector" if element else "visual"}
+    keys = {"action", "selector"}
     if inputs["action"] == "拖拽":
-        keys.add("target" if element else "visual_target")
+        keys.add("target" if inputs["mode"] == "元素" else "visual_target")
     return keys
 
 
@@ -324,7 +323,7 @@ async def mouse_action(run, action, mode="元素", **values):
         amount = values["amount"]
         dx, dy = {"向下滚动": (0, amount), "向上滚动": (0, -amount),
                   "向左滚动": (-amount, 0), "向右滚动": (amount, 0)}[values["direction"]]
-        if not values.get("selector"):
+        if mode == "元素" and not values.get("selector"):
             await page.evaluate("([x, y]) => window.scrollBy({left:x, top:y, behavior:'instant'})", [dx, dy])
             return action
     async with mouse_targets(page, mode, drag, values) as targets:

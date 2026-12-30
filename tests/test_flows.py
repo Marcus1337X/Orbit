@@ -261,11 +261,20 @@ def test_step_catalog(qtbot, tmp_path):
                     panel.findChild(QLineEdit, "input_minimum").setText("0.2")
                     panel.findChild(QLineEdit, "input_maximum").setText("0.8")
                     assert view.current_step().parameters()["period"] == (200, 800)
-                if title == "鼠标拖拽":
+                panel = view.params.widget()
+                if panel.findChild(QLineEdit, "input_selector"):
                     mode = [b for b in panel.findChildren(QPushButton, "option") if b.property("choice") == "mode"]
                     assert [b.text() for b in mode] == ["元素", "视觉"]
+                    panel.findChild(QLineEdit, "input_selector").setText("#source")
                     mode[1].click()
-                    assert view.params.widget().findChild(QLineEdit, "input_visual").placeholderText()
+                    panel = view.params.widget()
+                    assert not panel.findChild(QLineEdit, "input_selector")
+                    visual = panel.findChild(QLineEdit, "input_visual")
+                    assert visual.isVisible() and visual.placeholderText()
+                    visual.setText("Save")
+                    next(b for b in panel.findChildren(QPushButton, "option") if b.text() == "元素").click()
+                    assert view.params.widget().findChild(QLineEdit, "input_selector").text() == "#source"
+                    assert view.current_step().inputs["visual"] == "Save"
         assert len(view.steps) == sum(len(a.menu().actions()) for a in categories)
     finally:
         window.close()

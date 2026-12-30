@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from .mouse import initial_pointer
+from .mouse import initial_pointer, visual_target
+from .visual import visual_points
 
 OPERATIONS = ("新建标签页", "切换标签页", "关闭标签页", "刷新", "前进", "后退", "获取标题",
               "获取网址", "页面截图", "上传文件", "下载文件", "处理弹窗")
@@ -50,6 +51,15 @@ def save_path(value):
     return path
 
 
+async def click_text(run, text):
+    page = run.page
+    point, = await visual_points(page, [text])
+    async with visual_target(page, text, point) as target:
+        await target(point)
+        await page.mouse.click(*point)
+        run.pointer = point
+
+
 async def browser_action(run, action, **values):
     page = run.page
     context = page.context
@@ -84,12 +94,21 @@ async def browser_action(run, action, **values):
         path = Path(values["file"])
         if not path.is_absolute() or not path.is_file():
             raise ValueError("请指定已存在的文件")
-        await page.locator(values["selector"]).set_input_files(path, timeout=0)
+        if "visual" in values:
+            async with page.expect_file_chooser(timeout=0) as pending:
+                await click_text(run, values["visual"])
+            chooser = await pending.value
+            await chooser.set_files(path, timeout=0)
+        else:
+            await page.locator(values["selector"]).set_input_files(path, timeout=0)
         return str(path)
     elif action == "下载文件":
         path = save_path(values["file"])
         async with page.expect_download(timeout=0) as pending:
-            await page.locator(values["selector"]).click(timeout=run.flow.timeout_for(run.current) * 1000)
+            if "visual" in values:
+                await click_text(run, values["visual"])
+            else:
+                await page.locator(values["selector"]).click(timeout=run.flow.timeout_for(run.current) * 1000)
         download = await pending.value
         await download.save_as(path)
         return str(path)

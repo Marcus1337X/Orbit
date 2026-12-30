@@ -14,7 +14,7 @@ from orbit.window import MainWindow
 def test_scroll_fields():
     step = Step.new("mouse")
     step.inputs.update(action="滚动", direction="向左滚动", amount="36")
-    assert step.parameters() == {"action": "滚动", "direction": "向左滚动", "amount": 36}
+    assert step.parameters() == {"action": "滚动", "direction": "向左滚动", "amount": 36, "mode": "元素"}
     step.inputs["selector"] = "#list"
     assert step.parameters()["selector"] == "#list"
     for value in ("0", "-1", "0.1"):

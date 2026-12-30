@@ -3,7 +3,7 @@ import operator
 from decimal import Decimal, InvalidOperation
 
 from .mouse import HIT_TEST
-from .visual import screen_count
+from .visual import VisualMatchError, matching_lines, screen_count, visual_points
 
 
 MAX_ITERATIONS = 10000
@@ -36,8 +36,21 @@ async def condition(run, test, **values):
             raise ValueError("请先添加启动环境步骤")
         if test == "网址包含内容":
             return values["right"] in run.page.url
-        if test == "画面文字":
-            return await screen_count(run.page, values["visual"]) > 0
+        if "visual" in values:
+            text = values["visual"]
+            if test == "元素包含文字":
+                return any(values["right"] in line for line in await matching_lines(run.page, text))
+            if test == "元素可点击":
+                try:
+                    point, = await visual_points(run.page, [text])
+                except VisualMatchError:
+                    return False
+                return await run.page.evaluate(f"""point => {{
+                    const el = document.elementFromPoint(...point);
+                    return !!el && !!({HIT_TEST})(el, point);
+                }}""", point)
+            exists = await screen_count(run.page, text) > 0
+            return not exists if test == "元素不存在" else exists
         if test == "页面包含文字":
             return await run.page.evaluate(
                 "text => !!document.body?.checkVisibility() && document.body.innerText.includes(text)",

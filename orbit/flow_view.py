@@ -999,9 +999,6 @@ class FlowView(QWidget):
             if data["action"] == "滚动":
                 choices("滚动方向", "direction", [(d, d[:2], d + "网页或指定区域。")
                                                 for d in ("向上滚动", "向下滚动", "向左滚动", "向右滚动")], 2)
-            else:
-                choices("定位方式", "mode", [("元素", "元素", "拾取网页元素或填写定位规则。"),
-                                           ("视觉", "视觉", "识别当前视窗中的文字，包括图片内的文字。")])
         elif data["action"] == "输入文本":
             choices("输入来源", "source", [("固定文本", "固定文本", "输入指定文本或引用变量。"),
                                          ("脚本输出", "脚本输出", "使用脚本 main() 返回的内容。")])
@@ -1177,20 +1174,22 @@ class FlowView(QWidget):
 
         def update(key, value):
             data[key] = value
+            if key == "mode" and "selector" in specs:
+                self.save_timer.start()
+                self.show_parameters()
+                return
             refresh()
-            if key == "mode":
-                self.refresh_controls()
             changed()
 
         active = node.fields(data)
         ordered = list(specs)
         if operation == "滚动":
-            ordered = ["direction", "amount", "selector"]
+            ordered = ["amount", "mode", "selector", "visual"]
         for key in ordered:
             spec = specs[key]
             if key in ("action", "condition", "read", "test") or (kind == "loop" and key == "mode"):
                 continue
-            if kind in ("keyboard", "mouse") and key in ("mode", "direction", "source", "key"):
+            if kind in ("keyboard", "mouse") and key in ("direction", "source", "key"):
                 continue
             if key not in active and not (operation == "处理弹窗" and key == "prompt"):
                 continue
@@ -1201,6 +1200,12 @@ class FlowView(QWidget):
             if key == "file" and operation != "上传文件":
                 label_text = "保存路径"
             if spec.choices and key in ("mode", "launch", "by", "reply", "clear"):
+                if key == "mode" and "selector" in specs:
+                    self.options(form, label_text, key, [
+                        ("元素", "元素", "拾取网页元素或填写定位规则。"),
+                        ("视觉", "视觉", "按当前视窗中的文字定位，不会自动滚动页面。"),
+                    ], value, lambda v: update("mode", v))
+                    continue
                 hint = CHOICE_HELP[key]
                 if key == "mode" and kind == "environment":
                     hint = "有头显示浏览器窗口，无头在后台运行。"
@@ -1361,7 +1366,7 @@ class FlowView(QWidget):
     def pick(self, action, field):
         rule = field.text().strip() if action == "验证" else ""
         if action == "验证" and not rule:
-            self.summary.setText("请先拾取元素")
+            self.summary.setText("请先填写目标文字" if field.objectName().startswith("input_visual") else "请先拾取元素")
             return
         env = self.preview_target()
         if self.main.state(env) != "running":

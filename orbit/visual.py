@@ -70,17 +70,21 @@ def _matches(lines, text):
     return matches
 
 
+class VisualMatchError(ValueError):
+    """画面中没有唯一且可靠的文字落点。"""
+
+
 def _match(lines, words, text):
     matches = _matches(lines, text)
     if not matches:
-        raise ValueError(f"当前画面未找到「{text}」")
+        raise VisualMatchError(f"当前画面未找到「{text}」")
     if len(matches) > 1:
-        raise ValueError(f"「{text}」出现多次，请填写更完整的文字")
+        raise VisualMatchError(f"「{text}」出现多次，请填写更完整的文字")
     i, line, start, end = matches[0]
     # 词框不含空格。中文和中英混排行返回单字框，纯英文行返回单词框。
     line_words = words[i] if i < len(words) else []
     if "".join(token for token, _, _ in line_words) != line.replace(" ", ""):
-        raise ValueError(f"无法确认「{text}」的位置")
+        raise VisualMatchError(f"无法确认「{text}」的位置")
     start = len(line[:start].replace(" ", ""))
     end = len(line[:end].replace(" ", ""))
     pos = 0
@@ -89,7 +93,7 @@ def _match(lines, words, text):
         stop = pos + len(token)
         if start < stop and pos < end:
             if not score >= 0.8 or box is None or pos < start or stop > end:
-                raise ValueError(f"无法准确定位「{text}」")
+                raise VisualMatchError(f"无法准确定位「{text}」")
             points.extend(box)
         pos = stop
     xs, ys = zip(*points)
@@ -140,6 +144,12 @@ async def screen_lines(page):
 
 async def screen_count(page, text):
     return len(_matches(await screen_lines(page), text))
+
+
+async def matching_lines(page, text):
+    lines = await screen_lines(page)
+    indices = dict.fromkeys(i for i, *_ in _matches(lines, text))
+    return [lines[i] for i in indices]
 
 
 def _verify(image, boxes, data, width, height):

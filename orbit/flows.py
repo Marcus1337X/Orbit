@@ -36,7 +36,16 @@ class Node:
     icon: str
     inputs: dict[str, Parameter]
     execute: Callable[..., Awaitable[object]]
-    fields: Callable[[dict], set] = set
+    base_fields: Callable[[dict], set] = set
+
+    def fields(self, inputs):
+        active = self.base_fields(inputs)
+        if "selector" in active:
+            active.add("mode")
+            if inputs["mode"] == "视觉":
+                active.remove("selector")
+                active.add("visual")
+        return active
 
 
 def visual_text(value):
@@ -61,6 +70,13 @@ async def open_url(run, url):
     return run.page.url
 
 
+LOCATION = {
+    "mode": Parameter("定位方式", "元素", str, LOCATIONS),
+    "selector": Parameter("目标元素", "", selector),
+    "visual": Parameter("目标文字", "", visual_text),
+}
+
+
 NODES = {
     "environment": Node("环境操作", "orbit", {
         "action": Parameter("操作", "创建环境", str, ENV_ACTIONS),
@@ -73,32 +89,29 @@ NODES = {
         "condition": Parameter("等待方式", "固定时间", str, WAIT_TYPES),
         "duration": Parameter("等待时间", "1", seconds),
         "period": Parameter("秒数范围", "0.5-1.5", timing),
-        "selector": Parameter("目标元素", "", selector),
-        "visual": Parameter("目标文字", "", visual_text),
+        **LOCATION,
     }, wait_for, wait_fields),
     "data": Node("获取数据", "layers", {
         "read": Parameter("获取", "元素文本", str, READ_TYPES),
-        "selector": Parameter("目标元素", "", selector),
+        **LOCATION,
         "attribute": Parameter("属性名称", "", required),
-        "visual": Parameter("目标文字", "", visual_text),
     }, read_data, read_fields),
     "browser": Node("浏览器操作", "app-window", {
         "action": Parameter("操作", "新建标签页", str, OPERATIONS),
         "url": Parameter("网页地址", "", lambda value: web_url(value) if value else ""),
         "by": Parameter("查找方式", "序号", str, ("序号", "标题", "网址")),
         "match": Parameter("匹配内容", "1", required),
-        "selector": Parameter("目标元素", "", selector),
+        **LOCATION,
         "file": Parameter("文件路径", "", required),
         "reply": Parameter("处理方式", "确定", str, ("确定", "取消")),
         "prompt": Parameter("输入内容", "", str),
     }, browser_action, page_fields),
     "if": Node("条件判断", "git-branch", {
         "test": Parameter("条件", "元素存在", str, TESTS),
-        "selector": Parameter("目标元素", "", selector),
+        **LOCATION,
         "left": Parameter("选择变量", "", required),
         "op": Parameter("比较方式", "等于", str, tuple(COMPARE)),
         "right": Parameter("比较内容", "", str),
-        "visual": Parameter("目标文字", "", visual_text),
     }, condition, branch_fields),
     "loop": Node("循环", "repeat", {
         "mode": Parameter("方式", "指定次数", str, ("指定次数", "遍历列表")),
@@ -110,9 +123,7 @@ NODES = {
     }, loop_control),
     "mouse": Node("鼠标操作", "mouse-pointer-2", {
         "action": Parameter("操作", "左键", str, ACTIONS),
-        "mode": Parameter("定位方式", "元素", str, LOCATIONS),
-        "selector": Parameter("目标元素", "", selector),
-        "visual": Parameter("目标文字", "", visual_text),
+        **LOCATION,
         "target": Parameter("终点元素", "", selector),
         "visual_target": Parameter("终点文字", "", visual_text),
         "direction": Parameter("滚动方向", "向下滚动", str, DIRECTIONS),

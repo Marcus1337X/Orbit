@@ -54,7 +54,7 @@ def _engine():
     })
 
 
-def _match(lines, words, text):
+def _matches(lines, text):
     text = " ".join(text.split())
     if not text:
         raise ValueError("请填写目标文字")
@@ -67,6 +67,11 @@ def _match(lines, words, text):
         line = " ".join(raw.split())
         for match in pattern.finditer(line):
             matches.append((i, line, *match.span(1)))
+    return matches
+
+
+def _match(lines, words, text):
+    matches = _matches(lines, text)
     if not matches:
         raise ValueError(f"当前画面未找到「{text}」")
     if len(matches) > 1:
@@ -101,14 +106,40 @@ def _decode(data):
     return image
 
 
-def _recognize(data, texts):
+def _scan(data):
     # 流程停止时，后台推理可能还未结束，下一次识别不可并发使用同一引擎。
     with _LOCK:
         engine = _engine()
         image = _decode(data)
         result = engine(image)
-        boxes = [_match(result.txts or (), result.word_results or (), text) for text in texts]
-        return image, boxes
+        return image, result
+
+
+def _recognize(data, texts):
+    image, result = _scan(data)
+    boxes = [_match(result.txts or (), result.word_results or (), text) for text in texts]
+    return image, boxes
+
+
+async def _capture(session):
+    result = await session.send("Page.captureScreenshot", {
+        "format": "png", "optimizeForSpeed": True, "captureBeyondViewport": False,
+    })
+    return result["data"]
+
+
+async def screen_lines(page):
+    session = await page.context.new_cdp_session(page)
+    try:
+        data = await _capture(session)
+    finally:
+        await session.detach()
+    _, result = await asyncio.to_thread(_scan, data)
+    return result.txts or ()
+
+
+async def screen_count(page, text):
+    return len(_matches(await screen_lines(page), text))
 
 
 def _verify(image, boxes, data, width, height):
@@ -129,17 +160,11 @@ def _verify(image, boxes, data, width, height):
 async def visual_points(page, texts: list[str]) -> list[tuple[float, float]]:
     session = await page.context.new_cdp_session(page)
 
-    async def capture():
-        result = await session.send("Page.captureScreenshot", {
-            "format": "png", "optimizeForSpeed": True, "captureBeyondViewport": False,
-        })
-        return result["data"]
-
     try:
         view = await page.evaluate(_VIEW)
-        image, boxes = await asyncio.to_thread(_recognize, await capture(), texts)
+        image, boxes = await asyncio.to_thread(_recognize, await _capture(session), texts)
         # 再取一帧仅比对目标区域，拖拽的起点、终点共用一次 OCR。
-        data = await capture()
+        data = await _capture(session)
         if await page.evaluate(_VIEW) != view:
             raise ValueError("定位期间网页已切换或滚动")
         return await asyncio.to_thread(_verify, image, boxes, data, *view[-2:])

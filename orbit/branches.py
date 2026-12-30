@@ -3,6 +3,7 @@ import operator
 from decimal import Decimal, InvalidOperation
 
 from .mouse import HIT_TEST
+from .visual import screen_count
 
 
 MAX_ITERATIONS = 10000
@@ -11,6 +12,7 @@ TEST_FIELDS = {
     "元素可见": ("selector",),
     "元素可点击": ("selector",),
     "页面包含文字": ("right",),
+    "画面文字": ("visual",),
     "元素包含文字": ("selector", "right"),
     "网址包含内容": ("right",),
     "变量比较": ("left", "op", "right"),
@@ -34,6 +36,8 @@ async def condition(run, test, **values):
             raise ValueError("请先添加启动环境步骤")
         if test == "网址包含内容":
             return values["right"] in run.page.url
+        if test == "画面文字":
+            return await screen_count(run.page, values["visual"]) > 0
         if test == "页面包含文字":
             return await run.page.evaluate(
                 "text => !!document.body?.checkVisibility() && document.body.innerText.includes(text)",

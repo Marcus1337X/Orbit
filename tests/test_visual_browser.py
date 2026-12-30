@@ -18,6 +18,24 @@ def test_visual_click(kernel, tmp_path):
             <button onclick="this.dataset.clicked='yes'"><span id="save">Save</span> changes</button>
             <p style="font:28px Arial">Download report</p>
         """)
+        steps = []
+        for kind, params, output in [
+            ("wait", {"condition": "文字出现", "visual": "Save"}, ""),
+            ("wait", {"condition": "文字消失", "visual": "Absent"}, ""),
+            ("if", {"test": "画面文字", "visual": "Download"}, "visible"),
+            ("data", {"read": "识别文字"}, "text"),
+            ("data", {"read": "文字计数", "visual": "Save"}, "count"),
+        ]:
+            node = Step.new(kind)
+            node.inputs.update(params)
+            node.output = output
+            steps.append(node)
+        events = []
+        run = FlowRun(Flow("画面识别", steps), events.append)
+        assert await run.execute(page) == "完成", events
+        assert run.variables["visible"] is True
+        assert run.variables["count"] == 1 and "Save" in run.variables["text"]
+
         points = await visual.visual_points(page, ["Save", "Download report"])
         assert await page.evaluate("([p, q]) => document.elementFromPoint(...p).id === 'save' && "
                                    "document.elementFromPoint(...q).tagName === 'P'", points)

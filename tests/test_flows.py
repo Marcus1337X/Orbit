@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QKeySequenceEdit, QLineEdit, QMenu, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QKeySequenceEdit, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Parameter, Step
@@ -56,15 +56,20 @@ def test_registry_variables_and_start(monkeypatch):
 @pytest.mark.parametrize("policy, expected", [("stop", "失败"), ("continue", "部分失败")])
 def test_timeout_and_failure(policy, expected):
     slow, next_step = Step.new("wait"), Step.new("wait")
+    class Page:
+        async def wait_for_load_state(self, state, timeout):
+            await asyncio.sleep(1)
+
+    slow.inputs["condition"] = "页面加载"
     slow.timeout = 0.1
     slow.on_error = policy
     next_step.inputs["duration"] = "0.1"
     events = []
     run = FlowRun(Flow("超时", [slow, next_step]), events.append)
-    assert asyncio.run(run.execute(None)) == expected
+    assert asyncio.run(run.execute(Page())) == expected
     assert "超时" in events[2].message
     assert any(e.state == "成功" for e in events) == (policy == "continue")
-    slow.inputs["duration"] = "{{缺少}}"
+    slow.inputs.update(condition="固定时间", duration="{{缺少}}")
     with pytest.raises(ValueError, match="未定义"):
         slow.parameters({})
 
@@ -195,7 +200,7 @@ def test_step_catalog(qtbot, tmp_path):
             "环境管理", "网页操作", "等待控制", "鼠标操作", "键盘操作", "数据获取", "条件判断", "循环控制"]
         assert [a.text() for a in categories[0].menu().actions()] == [
             "创建环境", "启动环境", "停止环境", "重置环境", "销毁环境"]
-        assert [len(a.menu().actions()) for a in categories[1:]] == [13, 5, 6, 3, 5, 8, 4]
+        assert [len(a.menu().actions()) for a in categories[1:]] == [13, 7, 6, 3, 7, 9, 4]
         for category in categories:
             assert category.menu().toolTipsVisible()
             for action in category.menu().actions():
@@ -204,7 +209,16 @@ def test_step_catalog(qtbot, tmp_path):
                 action.trigger()
                 assert view.current_step().name == title
                 panel = view.params.widget()
-                assert view.name_edit.isVisible() == view.tabs.isHidden()
+                assert view.name_edit.isVisible() and not view.name_edit.isReadOnly()
+                if title in ("固定时间", "区间时间"):
+                    assert not panel.findChild(QLineEdit, "input_seed")
+                    assert not any(label.isVisible() and label.text() in ("超时时间", "失败处理")
+                                   for label in panel.findChildren(QLabel))
+                if title in ("文字出现", "文字消失", "画面文字", "文字计数"):
+                    field = panel.findChild(QLineEdit, "input_visual")
+                    assert field.isVisible() and not panel.findChild(QLineEdit, "input_selector")
+                    field.setText("Save")
+                    assert view.current_step().parameters()["visual"] == "Save"
                 assert not panel.findChild(QComboBox, "input_action")
                 if title == "组合按键":
                     key = panel.findChild(QKeySequenceEdit)
@@ -229,8 +243,6 @@ def test_step_catalog(qtbot, tmp_path):
                     assert [mode.itemText(i) for i in range(mode.count())] == ["元素定位", "视觉定位"]
                     mode.setCurrentIndex(1)
                     assert panel.findChild(QLineEdit, "input_visual").placeholderText()
-                view.tabs.setCurrentIndex(1)
-                assert view.name_edit.isVisible()
         assert len(view.steps) == sum(len(a.menu().actions()) for a in categories)
     finally:
         window.close()

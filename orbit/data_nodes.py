@@ -1,19 +1,31 @@
 from random import Random
 
-WAIT_TYPES = ("固定时间", "区间时间", "元素出现", "元素消失", "页面加载")
-READ_TYPES = ("元素文本", "属性", "链接", "数量", "元素列表")
+from .visual import screen_count, screen_lines
+
+WAIT_TYPES = ("固定时间", "区间时间", "元素出现", "元素消失", "文字出现", "文字消失", "页面加载")
+READ_TYPES = ("元素文本", "属性", "链接", "数量", "元素列表", "识别文字", "文字计数")
 
 
 def wait_fields(values):
     return {"condition"} | {
-        "固定时间": {"duration"}, "区间时间": {"period", "seed"},
+        "固定时间": {"duration"}, "区间时间": {"period"},
         "元素出现": {"selector"}, "元素消失": {"selector"}, "页面加载": set(),
+        "文字出现": {"visual"}, "文字消失": {"visual"},
     }[values["condition"]]
 
 
 async def wait_for(run, condition, **params):
+    if condition not in ("固定时间", "区间时间") and run.page is None:
+        raise ValueError("请先添加启动环境步骤")
     if condition == "页面加载":
         await run.page.wait_for_load_state("load", timeout=0)
+    elif condition in ("文字出现", "文字消失"):
+        while True:
+            await run.gate.wait()
+            count = await screen_count(run.page, params["visual"])
+            if bool(count) == (condition == "文字出现"):
+                break
+            await run.delay(500)
     elif condition.startswith("元素"):
         state = "visible" if condition == "元素出现" else "hidden"
         await run.page.locator(params["selector"]).wait_for(state=state, timeout=0)
@@ -21,7 +33,7 @@ async def wait_for(run, condition, **params):
         if condition == "固定时间":
             duration = params["duration"]
         else:
-            rng = Random(f"{params['seed']}:{run.current.id}")
+            rng = Random(run.current.id)
             duration = rng.randint(*params["period"])
         await run.delay(duration)
         return f"{duration / 1000:g}"
@@ -29,13 +41,21 @@ async def wait_for(run, condition, **params):
 
 
 def read_fields(values):
+    if values["read"] == "识别文字":
+        return {"read"}
+    if values["read"] == "文字计数":
+        return {"read", "visual"}
     keys = {"selector", "read"}
     if values["read"] == "属性":
         keys.add("attribute")
     return keys
 
 
-async def read_data(run, read, selector, attribute=None):
+async def read_data(run, read, selector=None, attribute=None, visual=None):
+    if read == "识别文字":
+        return "\n".join(await screen_lines(run.page))
+    if read == "文字计数":
+        return await screen_count(run.page, visual)
     locator = run.page.locator(selector)
     if read == "数量":
         return await locator.count()

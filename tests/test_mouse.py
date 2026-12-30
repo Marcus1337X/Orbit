@@ -80,7 +80,6 @@ def test_mouse_form(tmp_path, qtbot):
         assert panel.findChild(QLineEdit, "input_visual_target").isVisible()
         panel.findChild(QLineEdit, "input_visual").setText("文件")
         panel.findChild(QLineEdit, "input_visual_target").setText("回收站")
-        view.tabs.setCurrentIndex(1)
         assert view.name_edit.isVisible()
         assert not panel.findChild(QLineEdit, "input_move_ms")
         assert not any(b.text() in ("更多设置", "恢复默认") for b in panel.findChildren(QPushButton))

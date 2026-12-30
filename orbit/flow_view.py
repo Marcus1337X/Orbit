@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QSpinBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QLayout, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QDoubleSpinBox,
-    QKeySequenceEdit, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QKeySequenceEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .flow_files import export_flow, import_flow, read_flow
@@ -169,7 +169,6 @@ class FlowView(QWidget):
         self.main = window
         self.store = FlowStore(window.store)
         self.pick_field = None
-        self.preview = None
         self.preview_env = None
         self.key = self.flow = None
         self.copied = []
@@ -268,6 +267,9 @@ class FlowView(QWidget):
         heading.addStretch()
         self.copy_step = button("复制步骤", "copy", self.duplicate_step, compact=True)
         self.remove_step = button("删除步骤", "trash-2", self.delete_step, compact=True)
+        self.preview = button("打开环境", "app-window", self.toggle_preview)
+        self.preview.hide()
+        heading.addWidget(self.preview)
         heading.addWidget(self.copy_step)
         heading.addWidget(self.remove_step)
         self.running_step = QLabel(objectName="fieldLabel")
@@ -766,22 +768,22 @@ class FlowView(QWidget):
 
     def rename_step(self):
         if not self.phase and self.current_step():
-            self.tabs.setCurrentIndex(1)
             self.name_edit.setFocus()
             self.name_edit.selectAll()
 
     def show_parameters(self):
         step = self.current_step()
-        self.preview = None
+        self.preview.hide()
         panel = QWidget(objectName="paramBody")
         column = QVBoxLayout(panel)
         column.setContentsMargins(12, 12, 12, 12)
-        column.setSpacing(12)
+        column.setSpacing(6)
         basic = QWidget()
         form = QFormLayout(basic)
         form.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         form.setContentsMargins(0, 0, 0, 0)
-        form.setVerticalSpacing(10)
+        form.setVerticalSpacing(8)
+        form.setHorizontalSpacing(10)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.copy_step.setEnabled(bool(step))
         self.remove_step.setEnabled(bool(step))
@@ -789,90 +791,83 @@ class FlowView(QWidget):
             self.params.setWidget(panel)
             return
         title = step_title(step)
-        heading = QLabel(title, objectName="fieldLabel")
-        heading.setToolTip(STEP_HELP.get(title, title))
-        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        column.addWidget(heading)
-        self.tabs = QTabBar(objectName="stepTabs")
-        self.tabs.addTab("基础设置")
-        self.tabs.addTab("高级设置")
-        self.tabs.setTabToolTip(0, "配置当前操作所需的参数。")
-        self.tabs.setTabToolTip(1, "设置步骤名称、超时、失败处理和重试次数。")
-        column.addWidget(self.tabs)
-        column.addWidget(basic)
-        details = QWidget()
-        fields = QFormLayout(details)
-        fields.setContentsMargins(0, 0, 0, 0)
-        fields.setVerticalSpacing(10)
-        fields.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.input_form(step.kind, form, step.inputs, lambda: changed(), advanced=fields)
-        output = QLineEdit(step.output)
-        output.setPlaceholderText("例如：商品名称")
-        output.setToolTip("给结果取一个名称，后续步骤可用 {{商品名称}} 读取。留空则不保存。")
-        returns_data = step.kind == "data" or step.inputs.get("action") in ("获取标题", "获取网址")
-        (form if returns_data else fields).addRow("保存变量", output)
-        timeout = duration(0.1)
-        timeout.setValue(step.timeout)
-        timeout.setToolTip("超过这个时间仍未完成，就按失败处理。")
-        if step.kind == "wait" and step.inputs["condition"] in ("元素出现", "元素消失", "页面加载"):
-            form.addRow("等待上限", timeout)
-        else:
-            fields.addRow("超时时间", timeout)
         self.name_edit = QLineEdit(step.name)
         self.name_edit.setMaxLength(80)
         self.name_edit.setPlaceholderText(title)
-        self.name_edit.setToolTip("修改列表里显示的名称，不改变实际操作。")
-        fields.addRow("步骤名称", self.name_edit)
-        note = QLineEdit(step.note)
-        note.setPlaceholderText("写下这一步的用途")
-        note.setToolTip("备注只用于说明，不参与执行。")
-        fields.addRow("步骤备注", note)
+        self.name_edit.setToolTip(STEP_HELP.get(title, title) + " 可直接修改步骤名称。")
+        name_label = QLabel("步骤名称")
+        name_label.setMinimumWidth(84)
+        form.addRow(name_label, self.name_edit)
+        column.addWidget(basic)
+        self.input_form(step.kind, form, step.inputs, lambda: changed())
+        output = None
+        if step.output or step.kind == "data" or step.inputs.get("action") in ("获取标题", "获取网址"):
+            output = QLineEdit(step.output)
+            output.setPlaceholderText("例如：商品名称")
+            output.setToolTip("给结果取一个名称，后续步骤可用 {{商品名称}} 读取。留空则不保存。")
+            form.addRow("保存变量", output)
+        timeout = None
+        simple = step.timed_wait or step.kind == "control"
+        if not simple:
+            timeout = duration(0.1)
+            timeout.setValue(step.timeout)
+            timeout.setToolTip("超过这个时间仍未完成，就按失败处理。")
+            form.addRow("等待上限" if step.kind == "wait" else "超时时间", timeout)
         failure = combo()
         failure.addItem("停止流程", "stop")
         failure.addItem("跳过并继续", "continue")
         failure.setCurrentIndex(failure.findData(step.on_error))
         failure.setToolTip("选择跳过并继续时，会跳过这一步及其内部步骤，再执行后面的步骤。")
-        fields.addRow("失败处理", failure)
+        form.addRow("失败处理", failure)
         custom = QCheckBox("独立间隔")
-        custom.setToolTip("此步骤开始前使用单独的间隔，首个步骤无需等待。")
+        custom.setToolTip("默认跟随流程，勾选后可单独设置此步骤开始前的间隔。")
         custom.setChecked(step.interval is not None)
         interval = duration(0)
         interval.setValue(step.interval if custom.isChecked() else self.flow.interval)
         interval.setEnabled(custom.isChecked())
         custom.toggled.connect(interval.setEnabled)
-        fields.addRow(custom, interval)
         retries = QSpinBox()
+        retries.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         retries.setRange(0, 10)
         retries.setValue(step.retries)
         retries.setToolTip("失败后重新执行此步骤的次数。涉及写入的操作可能重复生效。")
-        fields.addRow("重试次数", retries)
         screenshot = QCheckBox("失败截图")
         screenshot.setChecked(step.screenshot)
         screenshot.setToolTip("最后一次尝试失败时，在本机保存当前网页截图。日志中可查看路径。")
-        fields.addRow(screenshot)
-        column.addWidget(details)
-        self.tabs.currentChanged.connect(lambda index: basic.setVisible(index == 0))
-        self.tabs.currentChanged.connect(lambda index: details.setVisible(index == 1))
-        details.hide()
-        if not form.rowCount():
-            self.tabs.hide()
-            self.tabs.setCurrentIndex(1)
+        retry_row = QHBoxLayout()
+        retry_row.setSpacing(8)
+        retry_row.addWidget(retries, 1)
+        retry_row.addWidget(screenshot)
+        form.addRow("重试次数", retry_row)
+        form.addRow(custom, interval)
+        if simple:
+            form.setRowVisible(failure, False)
+            form.setRowVisible(retry_row, False)
+            form.setRowVisible(interval, False)
+        note = QLineEdit(step.note)
+        note.setPlaceholderText("选填")
+        note.setToolTip("备注只用于说明，不参与执行。")
+        form.addRow("步骤备注", note)
         message = QLabel(objectName="invalid")
         message.setWordWrap(True)
+        message.hide()
         column.addWidget(message)
         column.addStretch()
 
         def validate():
             try:
                 step.parameters()
-                message.clear()
+                message.hide()
             except ValueError as error:
                 message.setText(str(error))
+                message.show()
 
         def changed():
             step.name = self.name_edit.text().strip() or title
-            step.output = output.text().strip()
-            step.timeout = timeout.value()
+            if output is not None:
+                step.output = output.text().strip()
+            if timeout is not None:
+                step.timeout = timeout.value()
             step.on_error = failure.currentData()
             step.note = note.text()
             step.retries = retries.value()
@@ -883,11 +878,13 @@ class FlowView(QWidget):
             self.save_timer.start()
 
         for field in (self.name_edit, output, note):
-            field.textChanged.connect(changed)
-        timeout.valueChanged.connect(changed)
+            if field is not None:
+                field.textChanged.connect(changed)
+        if timeout is not None:
+            timeout.valueChanged.connect(changed)
+        custom.toggled.connect(changed)
         failure.currentIndexChanged.connect(changed)
         interval.valueChanged.connect(changed)
-        custom.toggled.connect(changed)
         retries.valueChanged.connect(changed)
         screenshot.toggled.connect(changed)
         self.params.setWidget(panel)
@@ -931,7 +928,7 @@ class FlowView(QWidget):
         dialog.deleteLater()
         self.show_parameters()
 
-    def input_form(self, kind, form, data, changed, advanced):
+    def input_form(self, kind, form, data, changed):
         node = NODES[kind]
         specs = node.inputs
         operation = data.get("action")
@@ -942,19 +939,16 @@ class FlowView(QWidget):
             for key, (layout, group) in rows.items():
                 for row in group:
                     layout.setRowVisible(row, key in active)
-            if self.preview:
-                self.preview.setVisible("selector" in active)
+            self.preview.setVisible("selector" in active)
 
         def update(key, value):
             data[key] = value
             refresh()
+            if key == "mode":
+                self.refresh_controls()
             changed()
 
-        primary = form
         active = node.fields(data)
-        if "selector" in active or (kind == "mouse" and operation != "滚动"):
-            self.preview = button("打开环境", "app-window", self.toggle_preview)
-            form.addRow(self.preview)
         ordered = list(specs)
         if kind == "keyboard":
             ordered.remove("source")
@@ -971,7 +965,6 @@ class FlowView(QWidget):
                 or (operation == "处理弹窗" and key == "prompt")
             ):
                 continue
-            form = advanced if key == "seed" else primary
             value = data[key]
             label_text = spec.label
             if key == "right" and data.get("test") != "变量比较":
@@ -1041,18 +1034,17 @@ class FlowView(QWidget):
                 edit.currentIndexChanged.connect(lambda _, k=key, field=edit: update(k, field.currentData()))
             elif key == "text":
                 edit = QPlainTextEdit()
-                edit.setFixedHeight(86)
+                edit.setFixedHeight(66)
                 edit.setPlainText(value)
                 edit.setToolTip("保留原有空格和换行。可引用变量，输入完成后将自动核对内容。")
                 edit.textChanged.connect(lambda field=edit: update("text", field.document().toRawText().replace("\u2029", "\n")))
             else:
                 edit = QLineEdit(value)
                 if key in ("visual", "visual_target"):
-                    edit.setToolTip("填写当前画面中的文字。没有找到或找到多处时，不会点击。")
+                    edit.setToolTip("填写当前画面中的文字。没有找到或找到多处时，不会点击。" if kind == "mouse"
+                                    else "填写要识别的文字。仅检查当前视窗，英文按完整单词匹配，不区分大小写。")
                 elif key == "amount":
                     edit.setToolTip("按指定方向滚动的像素数，须填写正整数。")
-                elif key == "seed":
-                    edit.setToolTip("同一步骤使用相同的种子，随机时间就能复现。")
                 elif key == "items":
                     edit.setToolTip("选择列表变量，或填写列表，例如 [1,2,3]。")
                 elif key in ("left", "right"):
@@ -1124,6 +1116,7 @@ class FlowView(QWidget):
                 form.addRow(edit)
             elif spec.parse is selector:
                 actions = QHBoxLayout()
+                actions.setSpacing(6)
                 actions.addWidget(QLabel(label_text))
                 actions.addStretch()
                 for label, glyph in (("拾取", "mouse-pointer-2"), ("验证", "eye")):
@@ -1207,7 +1200,7 @@ class FlowView(QWidget):
         self.sidebar.setEnabled(not busy)
         self.preferences.setEnabled(bool(self.flow) and not busy)
         self.scripts.setEnabled(not busy)
-        if self.preview:
+        if not self.preview.isHidden():
             self.preview.setText("关闭环境" if env and self.main.state(env) == "running" else "打开环境")
             self.preview.setToolTip(HELP[self.preview.text()] if env else "请先在环境页添加用于拾取的环境。")
             self.preview.setEnabled(bool(env and ((idle and available) or self.main.state(env) == "running")))

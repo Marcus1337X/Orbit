@@ -51,3 +51,25 @@ def test_stale_page(monkeypatch):
     with pytest.raises(ValueError, match="滚动"):
         asyncio.run(visual.visual_points(page, ["Save"]))
     assert page.detached
+
+
+def test_screen_wait_rechecks_until_all_matches_disappear(monkeypatch):
+    from orbit.flows import Flow, FlowRun, Step
+
+    frames = iter([(), ("Save Save",), ("Save",), ("Saved",)])
+    delays = []
+
+    async def lines(page):
+        return next(frames)
+
+    async def delay(ms):
+        delays.append(ms)
+
+    monkeypatch.setattr(visual, "screen_lines", lines)
+    steps = [Step.new("wait"), Step.new("wait")]
+    for step, condition in zip(steps, ("文字出现", "文字消失")):
+        step.inputs.update(condition=condition, visual="{{目标}}")
+    run = FlowRun(Flow("识别", steps, {"目标": "save"}), lambda _: None)
+    run.delay = delay
+    assert asyncio.run(run.execute(object())) == "完成"
+    assert len(delays) == 2 and all(ms > 0 for ms in delays)

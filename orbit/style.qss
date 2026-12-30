@@ -81,6 +81,15 @@ QWidget#flowView QLineEdit, QWidget#flowView QComboBox, QDoubleSpinBox {
     color: #334155; background: white; border: 1px solid #dde2e8;
     padding: 2px 7px; min-height: 28px; font-size: 14px; border-radius: 6px;
 }
+QWidget#paramBody QLineEdit, QWidget#paramBody QComboBox, QWidget#paramBody QDoubleSpinBox,
+QWidget#paramBody QSpinBox {
+    color: #334155; background: white; border: 1px solid #dde2e8;
+    padding: 2px 7px; min-height: 24px; font-size: 14px; border-radius: 6px;
+}
+QWidget#paramBody QLineEdit:disabled, QWidget#paramBody QDoubleSpinBox:disabled { background: #f6f7f9; color: #8994a3; }
+QWidget#paramBody QPushButton#flowButton { min-height: 22px; padding: 2px 7px; }
+QWidget#paramBody QPlainTextEdit { background: white; border-radius: 6px; }
+QWidget#paramBody QSpinBox QLineEdit,
 QWidget#flowView QDoubleSpinBox QLineEdit { border: none; padding: 0; min-height: 0; }
 QWidget#flowView QLineEdit:focus, QWidget#flowView QComboBox:focus, QDoubleSpinBox:focus { border-color: #8190a1; }
 QWidget#flowView QLabel { font-size: 14px; }
@@ -101,7 +110,4 @@ QWidget#flowView QListWidget::item:selected { color: #233a52; }
 QPlainTextEdit { background: #fafbfc; border: 1px solid #e2e5e9; padding: 6px; font-size: 14px; }
 QPlainTextEdit#runLog { background: #fbfcfd; border: none; padding: 4px 12px; font-size: 13px; color: #475569; }
 
-QTabBar#stepTabs::tab { background: #f4f6f8; padding: 7px; border-bottom: 2px solid transparent; color: #596574; }
-QTabBar#stepTabs::tab:hover { background: #edf1f5; }
-QTabBar#stepTabs::tab:selected { color: #263444; border-bottom-color: #475569; background: #e9eef4; }
 QWidget#flowView QComboBox QLineEdit { border: none; padding: 0; min-height: 0; }

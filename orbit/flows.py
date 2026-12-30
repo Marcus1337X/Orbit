@@ -72,13 +72,14 @@ NODES = {
         "condition": Parameter("等待方式", "固定时间", str, WAIT_TYPES),
         "duration": Parameter("等待时间", "1", seconds),
         "period": Parameter("秒数范围", "0.5-1.5", timing),
-        "seed": Parameter("随机种子", "1", coordinate),
         "selector": Parameter("目标元素", "", selector),
+        "visual": Parameter("目标文字", "", visual_text),
     }, wait_for, wait_fields),
     "data": Node("获取数据", "layers", {
         "read": Parameter("获取", "元素文本", str, READ_TYPES),
         "selector": Parameter("目标元素", "", selector),
         "attribute": Parameter("属性名称", "", required),
+        "visual": Parameter("目标文字", "", visual_text),
     }, read_data, read_fields),
     "browser": Node("浏览器操作", "app-window", {
         "action": Parameter("操作", "新建标签页", str, OPERATIONS),
@@ -96,6 +97,7 @@ NODES = {
         "left": Parameter("选择变量", "", required),
         "op": Parameter("比较方式", "等于", str, tuple(COMPARE)),
         "right": Parameter("比较内容", "", str),
+        "visual": Parameter("目标文字", "", visual_text),
     }, condition, branch_fields),
     "loop": Node("循环", "repeat", {
         "mode": Parameter("方式", "指定次数", str, ("指定次数", "遍历列表")),
@@ -145,6 +147,10 @@ class Step:
     screenshot: bool = True
     otherwise: bool = False
     children: list["Step"] = field(default_factory=list)
+
+    @property
+    def timed_wait(self):
+        return self.kind == "wait" and self.inputs["condition"] in ("固定时间", "区间时间")
 
     @classmethod
     def new(cls, kind):
@@ -330,7 +336,7 @@ class FlowRun:
         remaining = ms / 1000
         while remaining > 0:
             if self.paused.is_set():
-                deadline = self.deadline
+                deadline = self.deadline if self.deadline and self.deadline.when() is not None else None
                 if deadline:
                     budget = deadline.when() - asyncio.get_running_loop().time()
                     deadline.reschedule(None)
@@ -416,7 +422,7 @@ class FlowRun:
                 if self.page is None and step.kind in ("mouse", "browser", "data", "keyboard", "open"):
                     raise ValueError("请先添加启动环境步骤")
                 params = step.parameters(self.variables)
-                async with asyncio.timeout(step.timeout) as self.deadline:
+                async with asyncio.timeout(None if step.timed_wait else step.timeout) as self.deadline:
                     value = await NODES[step.kind].execute(self, **params)
                 output = len(value) if step.kind == "loop" else value
                 if step.output:

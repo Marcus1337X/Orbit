@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from .mouse import initial_pointer
+
 OPERATIONS = ("新建标签页", "切换标签页", "关闭标签页", "刷新", "前进", "后退", "获取标题",
               "获取网址", "页面截图", "上传文件", "下载文件", "处理弹窗")
 
@@ -56,6 +58,7 @@ async def browser_action(run, action, **values):
     elif action == "新建标签页":
         page = await context.new_page()
         run.page = page
+        await initial_pointer(run)
         if values["url"]:
             await page.goto(values["url"], wait_until="domcontentloaded", timeout=0)
     elif action == "关闭标签页":
@@ -107,5 +110,6 @@ async def browser_action(run, action, **values):
         return "下一次弹窗 · " + values["reply"]
     await page.bring_to_front()
     run.page = page
-    run.pointer = (0, 0)
+    if action != "新建标签页":
+        run.pointer = (0, 0)
     return page.url

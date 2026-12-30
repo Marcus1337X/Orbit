@@ -7,29 +7,58 @@ from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton, QStyle
 from orbit.__main__ import OrbitStyle
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, Step
-from orbit.mouse import motion, trajectory
+from orbit.mouse import click
 from orbit.window import MainWindow
 
 
-def test_motion_defaults(tmp_path):
-    store = FlowStore(EnvironmentStore(tmp_path))
-    values = store.defaults("mouse")
-    values["move_ms"] = "0.1-0.2"
-    store.save_defaults("mouse", values)
+def test_scroll_fields():
     step = Step.new("mouse")
-    step.inputs.update(mode="视觉", action="悬停", visual="搜索")
-    assert step.parameters(defaults=store.defaults("mouse"))["move_ms"] == (100, 200)
-    step.inputs["move_ms"] = "0.4"
-    assert step.parameters(defaults=values)["move_ms"] == (400, 400)
-    step.inputs["move_ms"] = "0.05-0.2"
-    with pytest.raises(ValueError):
-        step.parameters()
-    path = list(motion((0, 0), (100, 0), "贝塞尔", "加速", 160))
-    assert path[4][1][1] > 0 and path[4][0] > 0.08 and path[-1] == (.16, (100, 0))
-    track = trajectory("2,3,0\n5,6,0.015\n30,40,0.1")
-    assert list(motion((2, 3), (30, 40), "轨迹回放", "匀速", 0, track))[1] == (.015, (5, 6))
-    with pytest.raises(ValueError):
-        trajectory("2,3,0\n5,6,0")
+    step.inputs.update(action="滚动", direction="向左滚动", amount="36")
+    assert step.parameters() == {"action": "滚动", "direction": "向左滚动", "amount": 36}
+    step.inputs["selector"] = "#list"
+    assert step.parameters()["selector"] == "#list"
+    for value in ("0", "-1", "0.1"):
+        step.inputs["amount"] = value
+        with pytest.raises(ValueError):
+            step.parameters()
+
+
+def test_click_stops_when_navigating():
+    class Page:
+        main_frame = object()
+
+        def __init__(self):
+            self.mouse = self
+            self.events = []
+
+        async def evaluate(self, expression, source):
+            return [[100, 12, 12], [100, 24, 24]]
+
+        def on(self, event, callback):
+            self.callback = callback
+
+        def remove_listener(self, event, callback):
+            assert callback is self.callback
+            self.callback = None
+
+        def is_closed(self):
+            return False
+
+        async def down(self, **args):
+            self.events.append("down")
+
+        async def up(self, **args):
+            self.events.append("up")
+            self.callback(self.main_frame)
+
+    async def verify():
+        return
+
+    run = FlowRun(Flow("导航"), lambda _: None)
+    run.page = Page()
+    asyncio.run(click(run, "左键", (10, 10), verify))
+    assert run.page.events == ["down", "up"]
+    assert run.page.callback is None
 
 
 def test_mouse_form(tmp_path, qtbot):
@@ -51,18 +80,16 @@ def test_mouse_form(tmp_path, qtbot):
         assert panel.findChild(QLineEdit, "input_visual_target").isVisible()
         panel.findChild(QLineEdit, "input_visual").setText("文件")
         panel.findChild(QLineEdit, "input_visual_target").setText("回收站")
-        more = next(b for b in panel.findChildren(QPushButton) if b.text() == "更多设置")
-        more.click()
-        panel.findChild(QLineEdit, "input_move_ms").setText("0.42")
-        assert view.current_step().parameters()["move_ms"] == (420, 420)
-        next(b for b in panel.findChildren(QPushButton) if b.text() == "恢复默认").click()
-        assert "move_ms" not in view.current_step().inputs
+        view.tabs.setCurrentIndex(1)
+        assert view.name_edit.isVisible()
+        assert not panel.findChild(QLineEdit, "input_move_ms")
+        assert not any(b.text() in ("更多设置", "恢复默认") for b in panel.findChildren(QPushButton))
     finally:
         window.close()
         assert window.worker.wait(5000)
 
 
-def test_mouse_reproducible(monkeypatch):
+def test_hover_stays_on_target(monkeypatch):
     async def locate(page, rule, point=None, **options):
         assert rule == "#target"
         return 142, 32
@@ -79,11 +106,8 @@ def test_mouse_reproducible(monkeypatch):
     page = Page()
     page.mouse = page
     step = Step.new("mouse")
-    step.inputs.update(selector="#target", action="悬停", move_ms="0.1-0.2")
-    outputs = []
-    for _ in range(2):
-        events = []
-        assert asyncio.run(FlowRun(Flow("轨迹", [step]), events.append).execute(page)) == "完成"
-        outputs.append(events[-1].message.split(" · ", 1)[1])
-        assert page.last == (142, 32)
-    assert outputs[0] == outputs[1]
+    step.inputs.update(selector="#target", action="悬停")
+    events = []
+    run = FlowRun(Flow("悬停", [step]), events.append)
+    assert asyncio.run(run.execute(page)) == "完成", events
+    assert page.last == run.pointer == (142, 32)

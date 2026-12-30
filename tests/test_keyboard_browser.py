@@ -18,8 +18,7 @@ def test_keyboard(kernel, tmp_path):
             await field.focus()
             first, second, select, erase = [Step.new("keyboard") for _ in range(4)]
             first.inputs.update(text=" 你好 Aa1!", clear="是")
-            second.inputs.update(source="脚本输出", script="sample", entry="逐字符",
-                                 char_ms="0.1-0.2", key_ms="0.1", pause_every="2", pause_ms="0.1")
+            second.inputs.update(source="脚本输出", script="sample")
             select.inputs.update(action="按键", key="Ctrl+a")
             erase.inputs.update(action="按键", key="Backspace")
             logs = []
@@ -29,6 +28,31 @@ def test_keyboard(kernel, tmp_path):
             assert await field.input_value() == " 你好 Aa1!世界A!2+%"
             assert await FlowRun(Flow("按键", [select, erase]), logs.append).execute(page) == "完成"
             assert await field.input_value() == ""
+
+            async def enter(text, clear="否"):
+                step = Step.new("keyboard")
+                step.inputs.update(text=text, clear=clear)
+                return await FlowRun(Flow("校验", [step]), logs.append).execute(page)
+
+            await field.fill("开头旧值结尾")
+            await field.evaluate("el => el.setSelectionRange(2, 4)")
+            text = " e\u0301👩🏽‍💻\u200b\n中文  "
+            assert await enter(text) == "完成", logs
+            assert await field.input_value() == "开头" + text + "结尾"
+
+            await page.set_content('<input maxlength=2><input>')
+            inputs = page.locator("input")
+            await inputs.first.focus()
+            assert await enter("a\nb", "是") == "失败"
+            assert "单行输入框" in logs[-1].message and await inputs.first.input_value() == ""
+            assert await enter("abc") == "失败"
+            assert "不一致" in logs[-1].message
+            await inputs.first.fill("")
+            await inputs.first.evaluate("""el => el.addEventListener("input",
+                () => el.nextElementSibling.focus(), {once:true})""")
+            assert await enter("ab") == "失败"
+            assert "焦点" in logs[-1].message
+            assert await inputs.last.input_value() == ""
         finally:
             await browsers.close()
     asyncio.run(run())

@@ -5,8 +5,8 @@ import pytest
 from orbit.browser import Browsers
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, Step
-from orbit.picker import inspect_element, verify_element, record_motion
-from orbit.mouse import trajectory
+from orbit.picker import inspect_element, verify_element
+from orbit.mouse import AFTER_CLICK, initial_pointer
 
 
 @pytest.mark.parametrize("headless", [True, False])
@@ -37,18 +37,29 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
         assert rule == "#source"
         assert not await events()
         await verify_element(page, rule)
-        task = asyncio.create_task(record_motion(page))
-        await page.wait_for_selector("dialog")
-        await page.mouse.move(20, 21)
-        await asyncio.sleep(.05)
-        await page.mouse.click(60, 80)
-        assert trajectory(await asyncio.wait_for(task, 3))[-1][:2] == (60, 80)
+        run = FlowRun(Flow("初始位置"), lambda _: None)
+        run.page = page
+        await page.set_viewport_size({"width": 100, "height": 80})
+        await initial_pointer(run)
+        assert 25 <= run.pointer[0] <= 75 and 20 <= run.pointer[1] <= 60
+        await page.set_viewport_size({"width": 960, "height": 640})
+        await initial_pointer(run)
+        assert 60 <= run.pointer[0] <= 900 and 60 <= run.pointer[1] <= 580
+        for _, x, y in await page.evaluate(AFTER_CLICK, [12, 12]):
+            assert 0 <= x < 960 and 0 <= y < 640
+            assert (x - 12) ** 2 + (y - 12) ** 2 <= 48 ** 2 + 1e-6
+        scroll = Step.new("mouse")
+        scroll.inputs.update(action="滚动", amount="120")
+        await page.evaluate("document.body.style.height='1800px'")
+        assert await FlowRun(Flow("滚动", [scroll]), lambda _: None).execute(page) == "完成"
+        assert await page.evaluate("scrollY") == 120
+        await page.evaluate("window.scrollTo(0,0)")
         await page.evaluate("window.events=[]", isolated_context=False)
         await page.evaluate("document.body.style.marginLeft='32px'")
 
         async def act(action, **options):
             step = Step.new("mouse")
-            step.inputs.update(action=action, selector=rule, target="#end", move_ms="0.1", **options)
+            step.inputs.update(action=action, selector=rule, target="#end", **options)
             step.timeout = 2
             logs = []
             result = await FlowRun(Flow("操作", [step]), logs.append).execute(page)
@@ -59,7 +70,6 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
             assert status == "完成", message
         received = await events()
         assert {"click:source", "dblclick:source", "contextmenu:source", "wheel:source", "mouseup:end"} <= set(received)
-        assert (await act("左键", aim="偏移", offset_x="20"))[0] == "完成"
         # 以固定的识别结果验证命中、拖拽及悬停后的安全检查。实际 OCR 另测。
         calls = []
 
@@ -68,7 +78,7 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
             return [{"Start": (50, 25), "End": (160, 25)}[text] for text in texts]
 
         monkeypatch.setattr("orbit.visual.visual_points", locate)
-        visual = dict(mode="视觉", visual="Start", path="贝塞尔")
+        visual = dict(mode="视觉", visual="Start")
         await page.evaluate("window.events=[]", isolated_context=False)
         assert (await act("左键", **visual))[0] == "完成"
         assert (await act("拖拽", visual_target="End", **visual))[0] == "完成"

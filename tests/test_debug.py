@@ -16,11 +16,8 @@ def test_transfer(tmp_path):
     target = FlowStore(EnvironmentStore(tmp_path / "target"))
     original.save_script("src", "文字", "def main(): return 'A'")
     target.save_script("src", "文字", "def main(): return 'B'")
-    defaults = original.defaults("keyboard")
-    defaults["key_ms"] = "0.3"
-    original.save_defaults("keyboard", defaults)
     step = Step.new("keyboard")
-    step.inputs.update(source="脚本输出", script="src")
+    step.inputs.update(source="脚本输出", script="src", clear="是")
     step.interval, step.breakpoint, step.retries = 0.5, True, 2
     loop = Step.new("loop")
     loop.children.append(step)
@@ -32,7 +29,7 @@ def test_transfer(tmp_path):
     loaded = target.load(key)
     child = loaded.steps[0].children[0]
     assert target.scripts()[child.inputs["script"]][1] == original.scripts()["src"][1]
-    assert child.inputs["key_ms"] == "0.3" and child.breakpoint and child.retries == 2
+    assert child.inputs["clear"] == "是" and child.breakpoint and child.retries == 2
     assert loaded.variables == flow.variables
     assert import_flow(target, *read_flow(path)) != key
     invalid = json.loads(path.read_text(encoding="utf8"))

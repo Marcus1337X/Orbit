@@ -2,7 +2,7 @@ import json
 from dataclasses import asdict
 from uuid import uuid4
 
-from .flows import DEFAULTS, NODES, Flow, Step, walk
+from .flows import NODES, Flow, Step, walk
 
 
 def export_flow(store, flow, path):
@@ -14,8 +14,7 @@ def export_flow(store, flow, path):
             if key not in library:
                 raise ValueError("引用的脚本不存在")
             scripts[key] = library[key]
-    document = {"flow": asdict(flow), "scripts": scripts,
-                "defaults": {kind: store.defaults(kind) for kind in DEFAULTS}}
+    document = {"flow": asdict(flow), "scripts": scripts}
     path.write_text(json.dumps(document, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
@@ -40,10 +39,6 @@ def read_flow(path):
         raise ValueError("流程名称或间隔无效")
     if not all(k.isidentifier() and isinstance(v, str) for k, v in flow.variables.items()):
         raise ValueError("流程变量无效")
-    defaults = document["defaults"]
-    for kind, values in DEFAULTS.items():
-        if defaults[kind].keys() != values.keys() or not all(isinstance(v, str) for v in defaults[kind].values()):
-            raise ValueError("默认参数无效")
     ids = set()
     for step, _ in walk(flow.steps):
         node = NODES[step.kind]
@@ -57,7 +52,7 @@ def read_flow(path):
                 or type(step.retries) is not int or not 0 <= step.retries <= 10
                 or step.on_error not in ("continue", "stop")):
             raise ValueError("步骤配置无效")
-        settings = step.settings(defaults.get(step.kind))
+        settings = step.inputs
         if settings.keys() != node.inputs.keys() or not all(isinstance(v, str) for v in settings.values()):
             raise ValueError("步骤参数不完整")
         for k, spec in node.inputs.items():
@@ -68,12 +63,11 @@ def read_flow(path):
     for key, script in document["scripts"].items():
         if not key or not isinstance(script, list) or len(script) != 2 or not all(isinstance(v, str) for v in script):
             raise ValueError("脚本格式无效")
-    return flow, document["scripts"], defaults
+    return flow, document["scripts"]
 
 
-def import_flow(store, flow, scripts, defaults):
+def import_flow(store, flow, scripts):
     flow.name = unique_name(flow.name, set(store.list().values()))
-    current = {kind: store.defaults(kind) for kind in DEFAULTS}
     library = store.scripts()
     names = {name for name, _ in library.values()}
     mapping = {}
@@ -87,9 +81,6 @@ def import_flow(store, flow, scripts, defaults):
             names.add(name)
             db.execute("INSERT INTO scripts VALUES (?,?,?)", (mapping[key], name, code))
         for step, _ in walk(flow.steps):
-            for key, value in defaults.get(step.kind, {}).items():
-                if value != current[step.kind][key]:
-                    step.inputs.setdefault(key, value)
             if step.inputs.get("script"):
                 step.inputs["script"] = mapping[step.inputs["script"]]
         return db.execute("INSERT INTO flows(document) VALUES (?)",

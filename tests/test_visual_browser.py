@@ -22,7 +22,7 @@ def test_visual_click(kernel, tmp_path):
         assert await page.evaluate("([p, q]) => document.elementFromPoint(...p).id === 'save' && "
                                    "document.elementFromPoint(...q).tagName === 'P'", points)
         step = Step.new("mouse")
-        step.inputs.update(mode="视觉", visual="Save", action="左键", move_ms="0.1")
+        step.inputs.update(mode="视觉", visual="Save", action="左键")
         events = []
         assert await FlowRun(Flow("视觉", [step]), events.append).execute(page) == "完成", events
         assert await page.locator("button").get_attribute("data-clicked") == "yes"

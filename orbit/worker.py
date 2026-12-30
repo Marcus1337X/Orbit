@@ -7,7 +7,7 @@ from .browser import Browsers
 from .environments import Environment, EnvironmentStore
 from .flow_environment import FlowEnvironment
 from .flows import FlowRun, FlowStore, RunEvent
-from .picker import inspect_element, record_motion, verify_element
+from .picker import inspect_element, verify_element
 
 
 class BrowserWorker(QThread):
@@ -86,9 +86,6 @@ class BrowserWorker(QThread):
             raise ValueError("请仅保留一个可见的浏览器窗口")
         page = pages[0]
         await page.bring_to_front()
-        if action == "录制":
-            value = await record_motion(page)
-            return value, "已录制" if value else "已取消"
         if action == "拾取":
             rule = await inspect_element(page)
             if not rule:

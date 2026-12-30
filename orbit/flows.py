@@ -13,11 +13,11 @@ from .branches import COMPARE, TESTS, branch_fields, condition, loop, loop_contr
 from .data_nodes import READ_TYPES, WAIT_TYPES, read_data, read_fields, wait_fields, wait_for
 from .environments import EnvironmentStore
 from .flow_environment import ENV_ACTIONS, environment_action, environment_fields
-from .keyboard import KEY_OPTIONS, key_action, key_fields, required
+from .keyboard import key_action, key_fields, required, validate_key
 from .pages import OPERATIONS, browser_action, page_fields
 from .mouse import (
-    ACTIONS, EASING, LOCATIONS, OPTIONS, PATHS, coordinate, distance,
-    mouse_action, mouse_fields, optional_time, seconds, selector, timing, trajectory,
+    ACTIONS, DIRECTIONS, LOCATIONS, coordinate, initial_pointer, mouse_action, mouse_fields,
+    scroll_amount, seconds, selector, timing,
 )
 
 
@@ -53,6 +53,7 @@ def web_url(value):
 
 
 async def open_url(run, url):
+    await initial_pointer(run)
     response = await run.page.goto(url, wait_until="domcontentloaded", timeout=0)
     if response and response.status >= 400:
         raise RuntimeError(f"HTTP {response.status}")
@@ -112,41 +113,20 @@ NODES = {
         "visual": Parameter("目标文字", "", visual_text),
         "target": Parameter("终点元素", "", selector),
         "visual_target": Parameter("终点文字", "", visual_text),
-        "dx": Parameter("横向滚动", "0", distance),
-        "dy": Parameter("纵向滚动", "500", distance),
-        "path": Parameter("移动方式", "直线", str, PATHS),
-        "track": Parameter("移动轨迹", "", trajectory),
-        "easing": Parameter("移动速度", "匀速", str, EASING),
-        "move_ms": Parameter("移动时间", "0.3", optional_time),
-        "initial": Parameter("起始位置", "当前位置", str, ("当前位置", "指定")),
-        "start_x": Parameter("起点横轴", "0", coordinate),
-        "start_y": Parameter("起点纵轴", "0", coordinate),
-        "aim": Parameter("点击位置", "中心", str, ("中心", "偏移")),
-        "offset_x": Parameter("横向偏移", "0", distance),
-        "offset_y": Parameter("纵向偏移", "0", distance),
-        "hold_ms": Parameter("按住时间", "关闭", optional_time),
-        "interval_ms": Parameter("操作间隔", "关闭", optional_time),
-        "seed": Parameter("随机种子", "1", coordinate),
+        "direction": Parameter("滚动方向", "向下滚动", str, DIRECTIONS),
+        "amount": Parameter("滚动距离", "500", scroll_amount),
     }, mouse_action, mouse_fields),
     "keyboard": Node("键盘操作", "keyboard", {
         "action": Parameter("操作", "输入文本", str, ("输入文本", "按键")),
-        "key": Parameter("按键名称", "Enter", required),
+        "key": Parameter("按键名称", "Enter", validate_key),
         "text": Parameter("文本内容", "", required),
         "script": Parameter("选择脚本", "", required),
         "source": Parameter("输入来源", "固定文本", str, ("固定文本", "脚本输出")),
-        "entry": Parameter("输入方式", "一次性", str, ("一次性", "逐字符")),
         "clear": Parameter("清空原文", "否", str, ("否", "是")),
-        "char_ms": Parameter("字符间隔", "0.1", optional_time),
-        "key_ms": Parameter("按住时间", "关闭", optional_time),
-        "pause_every": Parameter("停顿频率", "0", coordinate),
-        "pause_ms": Parameter("停顿时间", "关闭", optional_time),
-        "seed": Parameter("随机种子", "1", coordinate),
     }, key_action, key_fields),
 }
 
 REFERENCE = re.compile(r"\{\{(\w+)\}\}")
-DEFAULTS = {kind: {key: NODES[kind].inputs[key].default for key in keys}
-            for kind, keys in (("mouse", OPTIONS), ("keyboard", KEY_OPTIONS))}
 
 
 @dataclass
@@ -170,8 +150,7 @@ class Step:
     @classmethod
     def new(cls, kind):
         node = NODES[kind]
-        step = cls(kind, node.title, {k: p.default for k, p in node.inputs.items()
-                                     if k not in DEFAULTS.get(kind, {})})
+        step = cls(kind, node.title, {k: p.default for k, p in node.inputs.items()})
         if kind in ("environment", "browser"):
             step.name = step.inputs["action"]
         if kind == "environment":
@@ -188,17 +167,12 @@ class Step:
             step.id = uuid4().hex
         return copy
 
-    def settings(self, defaults=None):
-        if self.kind in DEFAULTS:
-            return DEFAULTS[self.kind] | (defaults or {}) | self.inputs
-        return self.inputs
-
-    def parameters(self, variables=None, defaults=None):
+    def parameters(self, variables=None):
         if self.output and not self.output.isidentifier():
             raise ValueError("输出变量名无效")
         result = {}
         node = NODES[self.kind]
-        inputs = self.settings(defaults)
+        inputs = self.inputs
         active = node.fields(inputs)
         for key, spec in node.inputs.items():
             if key not in active:
@@ -221,6 +195,8 @@ class Step:
                     raise ValueError(f"变量未定义：{error.args[0]}") from error
             if key == "right" and inputs["test"] != "变量比较" and not raw.strip():
                 raise ValueError("请填写匹配内容")
+            if key == "selector" and self.kind == "mouse" and inputs["action"] == "滚动" and not raw:
+                continue
             result[key] = spec.parse(raw)
         return result
 
@@ -252,19 +228,7 @@ class FlowStore:
         self.connect = store.connect
         with self.connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS flows (id INTEGER PRIMARY KEY, document TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS flow_defaults (kind TEXT PRIMARY KEY, settings TEXT NOT NULL)")
-
             db.execute("CREATE TABLE IF NOT EXISTS scripts (id TEXT PRIMARY KEY, name TEXT UNIQUE, code TEXT)")
-
-    def defaults(self, kind):
-        with self.connect() as db:
-            row = db.execute("SELECT settings FROM flow_defaults WHERE kind=?", (kind,)).fetchone()
-            return json.loads(row[0]) if row else DEFAULTS[kind].copy()
-
-    def save_defaults(self, kind, settings):
-        with self.connect() as db:
-            db.execute("INSERT OR REPLACE INTO flow_defaults VALUES (?, ?)",
-                       (kind, json.dumps(settings, ensure_ascii=False)))
 
     def scripts(self):
         with self.connect() as db:
@@ -448,7 +412,10 @@ class FlowRun:
                 if step.output:
                     self.variables[step.output] = output
                 elapsed = monotonic() - started
-                self.report(step, "成功", f"{elapsed:.3f} 秒 · {str(output)[:500]}")
+                summary = str(output)[:500]
+                if step.kind == "keyboard" and params["action"] == "输入文本":
+                    summary = f"已输入 {len(output)} 个字符"
+                self.report(step, "成功", f"{elapsed:.3f} 秒 · {summary}")
                 return True, value
             except Exception as error:
                 reason = f"超时（{step.timeout:g} 秒）" if isinstance(error, TimeoutError) else str(error)

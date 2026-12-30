@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QKeySequenceEdit, QLineEdit, QMenu, QPlainTextEdit, QPushButton
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Parameter, Step
@@ -202,8 +202,22 @@ def test_step_catalog(qtbot, tmp_path):
                 action.trigger()
                 assert view.current_step().name == title
                 panel = view.params.widget()
-                assert not view.name_edit.isVisible()
+                assert view.name_edit.isVisible() == view.tabs.isHidden()
                 assert not panel.findChild(QComboBox, "input_action")
+                if title == "组合按键":
+                    key = panel.findChild(QKeySequenceEdit)
+                    key.setFocus()
+                    qtbot.keyClick(key, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
+                    assert view.current_step().parameters()["key"] == "Ctrl+B"
+                if title == "单独按键":
+                    panel.findChild(QComboBox, "input_key").setCurrentText("Tab")
+                    assert view.current_step().parameters()["key"] == "Tab"
+                if title == "输入文本":
+                    assert not panel.findChild(QComboBox, "input_entry")
+                    assert panel.findChild(QComboBox, "input_clear").isVisible()
+                if title == "滚动页面":
+                    assert not panel.findChild(QComboBox, "input_mode")
+                    assert view.current_step().parameters()["amount"] == 500
                 if title == "区间时间":
                     panel.findChild(QLineEdit, "input_minimum").setText("0.2")
                     panel.findChild(QLineEdit, "input_maximum").setText("0.8")
@@ -213,7 +227,7 @@ def test_step_catalog(qtbot, tmp_path):
                     assert [mode.itemText(i) for i in range(mode.count())] == ["元素定位", "视觉定位"]
                     mode.setCurrentIndex(1)
                     assert panel.findChild(QLineEdit, "input_visual").placeholderText()
-                view.more.click()
+                view.tabs.setCurrentIndex(1)
                 assert view.name_edit.isVisible()
         assert len(view.steps) == 50
     finally:

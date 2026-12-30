@@ -2,11 +2,11 @@ import asyncio
 import re
 from contextlib import AsyncExitStack, asynccontextmanager
 from random import Random
-from time import perf_counter
 
 from .trajectory import plan
 
 
+SAMPLE_HZ = 90
 ACTIONS = ("左键", "右键", "双击", "悬停", "滚动", "拖拽")
 LOCATIONS = ("元素", "视觉")
 DIRECTIONS = ("向下滚动", "向上滚动", "向左滚动", "向右滚动")
@@ -230,21 +230,21 @@ async def move_pointer(run, target, *, cancelled=None):
     elapsed = 0.
     feedback = min(.12, motion.duration / 2)
     corrections = 0
-    tick = perf_counter()
+    started = run.active_time()
     while True:
         if cancelled and cancelled():
             return
-        at = min(motion.duration, elapsed + .016)
-        wait = at - elapsed - (perf_counter() - tick)
+        # 取下一采样时刻。浏览器响应慢时直接按当前进度取点。
+        next_tick = (int(elapsed * SAMPLE_HZ + .5) + 1) / SAMPLE_HZ
+        wait = min(motion.duration, next_tick) - (run.active_time() - started)
         if wait > 0 or run.paused.is_set():
             await run.delay(max(.001, wait) * 1000)
         if cancelled and cancelled():
             return
-        tick = perf_counter()
-        pos = motion.position(at)
+        elapsed = min(motion.duration, run.active_time() - started)
+        pos = motion.position(elapsed)
         await run.page.mouse.move(pos.real, pos.imag)
         run.pointer = (pos.real, pos.imag)
-        elapsed = at
         finished = elapsed >= motion.duration
         if not finished and elapsed < feedback:
             continue
@@ -271,6 +271,7 @@ async def move_pointer(run, target, *, cancelled=None):
             feedback = elapsed
             continue
         motion = updated
+        started = run.active_time()
         elapsed = 0.
         feedback = min(.1, motion.duration / 2)
         corrections += 1

@@ -113,3 +113,49 @@ def test_hover_stays_on_target(monkeypatch):
     run = FlowRun(Flow("悬停", [step]), events.append)
     assert asyncio.run(run.execute(page)) == "完成", events
     assert page.last == run.pointer == (142, 32)
+
+
+def test_slow_mouse_skips_stale_points_and_excludes_pause(monkeypatch):
+    from orbit.mouse import move_pointer
+
+    clock = 0.
+    points = []
+    checked = []
+    run = FlowRun(Flow("悬停"), lambda _: None)
+    monkeypatch.setattr("orbit.flows.perf_counter", lambda: clock)
+
+    class Motion:
+        duration = .2
+        end = 200 + 10j
+
+        def position(self, elapsed):
+            return elapsed * 1000 + 10j
+
+    class Page:
+        async def move(self, x, y):
+            nonlocal clock
+            points.append(x)
+            clock += .075
+            if len(points) == 1:
+                run.pause()
+                clock += 2
+                run.resume()
+
+    async def delay(ms):
+        nonlocal clock
+        clock += ms / 1000
+
+    async def target(point=None):
+        if point is not None:
+            checked.append(point)
+        return (200, 10), (40, 20), (500, 500)
+
+    monkeypatch.setattr("orbit.mouse.plan", lambda *args: Motion())
+    run.delay = delay
+    run.page = Page()
+    run.page.mouse = run.page
+    asyncio.run(move_pointer(run, target))
+    assert len(points) == 4
+    assert points[1] - points[0] == pytest.approx(75)
+    assert points[-1] == 200
+    assert checked == [(200, 10)]

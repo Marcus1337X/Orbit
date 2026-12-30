@@ -4,7 +4,7 @@ import re
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from time import monotonic
+from time import monotonic, perf_counter
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -286,6 +286,8 @@ class FlowRun:
         self.gate = asyncio.Event()
         self.gate.set()
         self.paused = asyncio.Event()
+        self._paused_at = None
+        self._paused_duration = 0.
         self.deadline = None
         self.current = None
         self.page = None
@@ -302,12 +304,21 @@ class FlowRun:
             if self.task:
                 self.task.cancel()
 
+    def active_time(self):
+        now = self._paused_at if self._paused_at is not None else perf_counter()
+        return now - self._paused_duration
+
     def pause(self):
+        if self._paused_at is None:
+            self._paused_at = perf_counter()
         self.gate.clear()
         self.paused.set()
         self.emit(RunEvent("已暂停", variables=self.variables.copy()))
 
     def resume(self, single=False):
+        if self._paused_at is not None:
+            self._paused_duration += perf_counter() - self._paused_at
+            self._paused_at = None
         self.single = single
         self.paused.clear()
         self.gate.set()

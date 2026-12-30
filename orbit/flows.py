@@ -225,8 +225,11 @@ class Flow:
     retries: int = 0
     screenshot: bool = True
 
+    def default_timeout(self, step):
+        return self.timeout or (120 if step.kind == "environment" else 30)
+
     def timeout_for(self, step):
-        return step.timeout or self.timeout or (120 if step.kind == "environment" else 30)
+        return step.timeout or self.default_timeout(step)
 
     def plan(self, start=None):
         steps = list(walk(self.steps))

@@ -150,11 +150,25 @@ def test_editor(qtbot, tmp_path):
             assert mode.currentText() == "关闭"
             mode.setCurrentText("固定时间")
             dialog.findChild(QDoubleSpinBox).setValue(200)
+            timeout = dialog.findChild(QDoubleSpinBox, "timeout")
+            assert not timeout.text()
+            qtbot.mouseClick(timeout.lineEdit(), Qt.MouseButton.LeftButton)
+            qtbot.keyClicks(timeout, "12.5")
             dialog.accept()
 
         QTimer.singleShot(0, change_interval)
         view.edit_settings()
         qtbot.waitUntil(lambda: view.store.load(key).interval == 200)
+        assert view.store.load(key).timeout == 12.5
+        view.add_step("wait", preset={"condition": "文字出现"})
+        limit = view.params.findChild(QDoubleSpinBox, "timeout")
+        assert "12.5" in limit.lineEdit().placeholderText()
+        qtbot.keyClicks(limit, "0.1")
+        assert view.current_step().timeout == 0.1
+        limit.selectAll()
+        qtbot.keyClick(limit, Qt.Key.Key_Backspace)
+        assert view.current_step().timeout is None
+        view.delete_step()
         view.add_step("wait", "before")
         view.params.findChild(QLineEdit, "input_duration").setText("50")
         view.duplicate_step()

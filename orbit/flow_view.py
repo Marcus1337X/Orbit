@@ -5,7 +5,7 @@ from dataclasses import replace
 from sqlite3 import Error as DatabaseError
 
 from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize, QItemSelectionModel
-from PySide6.QtGui import QColor, QBrush, QKeySequence
+from PySide6.QtGui import QColor, QBrush, QKeySequence, QValidator
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -104,7 +104,15 @@ def combo():
 
 class Seconds(QDoubleSpinBox):
     def textFromValue(self, value):
-        return f"{value:g}"
+        return f"{value:g}" if value else ""
+
+    def validate(self, text, pos):
+        if not text and not self.minimum():
+            return QValidator.State.Acceptable, text, pos
+        return super().validate(text, pos)
+
+    def valueFromText(self, text):
+        return super().valueFromText(text) if text else 0.
 
 
 def duration(minimum):
@@ -113,9 +121,22 @@ def duration(minimum):
     box.setDecimals(1)
     box.setSingleStep(0.1)
     box.setRange(minimum, 86400)
-    if not minimum:
-        box.setSpecialValueText("关闭")
-    box.setSuffix(" 秒")
+    if minimum:
+        box.setSuffix(" 秒")
+    return box
+
+
+def timeout_field(form, label, value, hint):
+    box = duration(0)
+    box.setObjectName("timeout")
+    box.lineEdit().setPlaceholderText(hint)
+    box.setValue(value or 0)
+    box.setToolTip("输入 0.1 至 86400 秒。清空后恢复默认时间。固定和区间等待按填写的时间执行。")
+    row = QHBoxLayout()
+    row.setSpacing(6)
+    row.addWidget(box, 1)
+    row.addWidget(QLabel("秒"))
+    form.addRow(label, row)
     return box
 
 
@@ -479,19 +500,18 @@ class FlowView(QWidget):
         label = QLabel()
         fields.addRow(label, minimum)
         fields.addRow("最长时间", maximum)
-        timeout = duration(0)
-        timeout.setSpecialValueText("跟随流程" if step else "自动")
-        timeout.setValue(target.timeout or 0)
-        timeout.setToolTip("自动时，环境操作为 120 秒，其他操作为 30 秒。固定和区间等待按填写的时间执行。")
-        fields.addRow("超时时间", timeout)
+        timeout = None
+        if not step or not (step.timed_wait or step.kind == "control"):
+            hint = f"跟随流程 {self.flow.default_timeout(step):g}" if step else "默认 30，环境操作 120"
+            timeout = timeout_field(fields, "超时时间", target.timeout, hint)
         failure = choice("失败处理", [("停止流程", "stop"), ("跳过并继续", "continue")], target.on_error,
                          "重试后仍然失败时，停止流程或跳过该步骤及其子步骤。")
         retries = choice("重试次数", [("不重试" if not i else f"{i} 次", i) for i in range(11)], target.retries,
                          "失败后重复执行当前步骤。涉及提交或写入的操作可能重复生效。")
         screenshot = choice("失败截图", [("开启", True), ("关闭", False)], target.screenshot,
                             "最后一次尝试失败时保存网页截图，可在日志中查看路径。")
-        if step and (step.timed_wait or step.kind == "control"):
-            for widget in (timeout, failure, retries, screenshot):
+        if timeout is None:
+            for widget in (failure, retries, screenshot):
                 fields.setRowVisible(widget, False)
         save = button("保存", "settings", dialog.accept, primary=True)
         fields.addRow(save)
@@ -512,7 +532,8 @@ class FlowView(QWidget):
             mode = interval.currentData()
             target.interval = None if mode is None else 0 if mode == "关闭" else minimum.value()
             target.interval_max = maximum.value() if mode == "区间时间" else None
-            target.timeout = timeout.value() or (None if step else 0)
+            if timeout is not None:
+                target.timeout = timeout.value() or (None if step else 0)
             target.on_error = failure.currentData()
             target.retries = retries.currentData()
             target.screenshot = screenshot.currentData()
@@ -864,11 +885,7 @@ class FlowView(QWidget):
             form.addRow("保存变量", output)
         timeout = None
         if step.kind == "wait" and not step.timed_wait:
-            timeout = duration(0)
-            timeout.setSpecialValueText(f"跟随流程（{self.flow.timeout or 30:g} 秒）")
-            timeout.setValue(step.timeout or 0)
-            timeout.setToolTip("超时后按失败处理。设为 0 时使用流程设置的时间。")
-            form.addRow("等待上限", timeout)
+            timeout = timeout_field(form, "等待上限", step.timeout, f"跟随流程 {self.flow.default_timeout(step):g}")
         note = QLineEdit(step.note)
         note.setPlaceholderText("选填")
         note.setToolTip("备注只用于说明，不参与执行。")

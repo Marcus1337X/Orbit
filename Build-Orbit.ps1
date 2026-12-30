@@ -61,6 +61,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '无法安装 Python 依赖。' }
     if ($OutputDirectory) {
         $python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
+        Push-Location -LiteralPath $PSScriptRoot
+        try {
+            & $python -B -m orbit.visual
+            if ($LASTEXITCODE -ne 0) { throw '无法准备视觉定位模型。' }
+        }
+        finally { Pop-Location }
         $base = & $python -c 'import sys;print(sys.base_prefix)'
         if ($LASTEXITCODE -ne 0) { throw '无法定位 Python 运行环境。' }
         $output = New-Item -ItemType Directory -Path $OutputDirectory

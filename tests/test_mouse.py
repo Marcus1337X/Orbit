@@ -17,7 +17,7 @@ def test_motion_defaults(tmp_path):
     values["move_ms"] = "0.1-0.2"
     store.save_defaults("mouse", values)
     step = Step.new("mouse")
-    step.inputs.update(mode="坐标", action="移动")
+    step.inputs.update(mode="视觉", action="悬停", visual="搜索")
     assert step.parameters(defaults=store.defaults("mouse"))["move_ms"] == (100, 200)
     step.inputs["move_ms"] = "0.4"
     assert step.parameters(defaults=values)["move_ms"] == (400, 400)
@@ -36,18 +36,21 @@ def test_mouse_form(tmp_path, qtbot):
     style = OrbitStyle("Fusion")
     assert style.styleHint(QStyle.StyleHint.SH_ToolTip_WakeUpDelay) == 3000
     store = EnvironmentStore(tmp_path)
-    FlowStore(store).save(Flow("操作", [Step.new("mouse")]))
+    step = Step.new("mouse")
+    step.inputs["action"] = "拖拽"
+    FlowStore(store).save(Flow("操作", [step]))
     window = MainWindow(Path("unused"), store)
     try:
         window.show()
         window.title_bar.tabs[1].click()
         view = window.flows
         panel = view.params.widget()
-        panel.findChild(QComboBox, "input_action").setCurrentText("拖拽")
         assert panel.findChild(QLineEdit, "input_target").isVisible()
-        panel.findChild(QComboBox, "input_mode").setCurrentText("坐标")
+        panel.findChild(QComboBox, "input_mode").setCurrentText("视觉定位")
         assert not panel.findChild(QLineEdit, "input_selector").isVisible()
-        assert panel.findChild(QLineEdit, "input_to_y").isVisible()
+        assert panel.findChild(QLineEdit, "input_visual_target").isVisible()
+        panel.findChild(QLineEdit, "input_visual").setText("文件")
+        panel.findChild(QLineEdit, "input_visual_target").setText("回收站")
         more = next(b for b in panel.findChildren(QPushButton) if b.text() == "更多设置")
         more.click()
         panel.findChild(QLineEdit, "input_move_ms").setText("0.42")
@@ -59,7 +62,13 @@ def test_mouse_form(tmp_path, qtbot):
         assert window.worker.wait(5000)
 
 
-def test_mouse_reproducible():
+def test_mouse_reproducible(monkeypatch):
+    async def locate(page, rule, point=None, **options):
+        assert rule == "#target"
+        return 142, 32
+
+    monkeypatch.setattr("orbit.mouse.element_point", locate)
+
     class Page:
         async def evaluate(self, expression):
             return 500, 500
@@ -70,7 +79,7 @@ def test_mouse_reproducible():
     page = Page()
     page.mouse = page
     step = Step.new("mouse")
-    step.inputs.update(mode="坐标", action="移动", x="142", y="32", move_ms="0.1-0.2")
+    step.inputs.update(selector="#target", action="悬停", move_ms="0.1-0.2")
     outputs = []
     for _ in range(2):
         events = []

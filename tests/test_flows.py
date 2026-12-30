@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QMenu, QPlainTextEdit, QPushButton
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Parameter, Step
@@ -168,18 +168,54 @@ def test_editor(qtbot, tmp_path):
         view.names.setCurrentRow(1)
         assert view.current_step().name == "新首页"
         assert tree.visualItemRect(tree.topLevelItem(0)).height() >= 50
-        view.add_step("if")
-        panel = view.params.widget()
-        test = panel.findChild(QComboBox, "input_test")
-        assert test.count() == 8
-        match = panel.findChild(QLineEdit, "input_right")
-        target = panel.findChild(QLineEdit, "input_selector")
-        test.setCurrentText("元素包含文字")
-        assert not match.isHidden() and not target.isHidden()
-        test.setCurrentText("页面包含文字")
-        assert not match.isHidden() and target.isHidden()
-        test.setCurrentText("上一步成功")
-        assert match.isHidden() and target.isHidden()
+        for test, match, target in (("元素包含文字", True, True), ("页面包含文字", True, False),
+                                    ("上一步成功", False, False)):
+            view.add_step("if", preset={"test": test})
+            panel = view.params.widget()
+            assert not panel.findChild(QComboBox, "input_test")
+            assert bool(panel.findChild(QLineEdit, "input_right")) == match
+            assert bool(panel.findChild(QLineEdit, "input_selector")) == target
+    finally:
+        window.close()
+        assert window.worker.wait(5000)
+
+
+def test_step_catalog(qtbot, tmp_path):
+    store = EnvironmentStore(tmp_path)
+    FlowStore(store).save(Flow("步骤菜单"))
+    window = MainWindow(Path("unused"), store)
+    try:
+        window.show()
+        window.title_bar.tabs[1].click()
+        view = window.flows
+        menu = QMenu(view)
+        view.node_actions(menu, "append")
+        categories = menu.actions()
+        assert [a.text() for a in categories] == [
+            "环境管理", "网页操作", "等待控制", "鼠标操作", "键盘操作", "数据获取", "条件判断", "循环控制"]
+        assert [len(a.menu().actions()) for a in categories] == [6, 13, 5, 6, 3, 5, 8, 4]
+        for category in categories:
+            assert category.menu().toolTipsVisible()
+            for action in category.menu().actions():
+                title = action.text()
+                assert len(title) == 4 and action.toolTip() != title
+                action.trigger()
+                assert view.current_step().name == title
+                panel = view.params.widget()
+                assert not view.name_edit.isVisible()
+                assert not panel.findChild(QComboBox, "input_action")
+                if title == "区间时间":
+                    panel.findChild(QLineEdit, "input_minimum").setText("0.2")
+                    panel.findChild(QLineEdit, "input_maximum").setText("0.8")
+                    assert view.current_step().parameters()["period"] == (200, 800)
+                if title == "鼠标拖拽":
+                    mode = panel.findChild(QComboBox, "input_mode")
+                    assert [mode.itemText(i) for i in range(mode.count())] == ["元素定位", "视觉定位"]
+                    mode.setCurrentIndex(1)
+                    assert panel.findChild(QLineEdit, "input_visual").placeholderText()
+                view.more.click()
+                assert view.name_edit.isVisible()
+        assert len(view.steps) == 50
     finally:
         window.close()
         assert window.worker.wait(5000)

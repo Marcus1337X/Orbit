@@ -10,7 +10,7 @@ from orbit.mouse import trajectory
 
 
 @pytest.mark.parametrize("headless", [True, False])
-def test_mouse_browser(headless, kernel, tmp_path):
+def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
     async def exercise(page):
         await page.set_content("""<style>button {width:100px;height:50px}</style>
             <button id="source">Start</button><button id="end">End</button>
@@ -54,14 +54,32 @@ def test_mouse_browser(headless, kernel, tmp_path):
             result = await FlowRun(Flow("操作", [step]), logs.append).execute(page)
             return result, logs[-1].message
 
-        for action in ("移动", "悬停", "左键", "双击", "右键", "滚动", "拖拽"):
+        for action in ("悬停", "左键", "双击", "右键", "滚动", "拖拽"):
             status, message = await act(action)
             assert status == "完成", message
         received = await events()
         assert {"click:source", "dblclick:source", "contextmenu:source", "wheel:source", "mouseup:end"} <= set(received)
-        assert (await act("左键", mode="坐标", x="50", y="25", path="贝塞尔"))[0] == "完成"
         assert (await act("左键", aim="偏移", offset_x="20"))[0] == "完成"
+        # 以固定的识别结果验证命中、拖拽及悬停后的安全检查。实际 OCR 另测。
+        calls = []
+
+        async def locate(page, texts):
+            calls.append(texts)
+            return [{"Start": (50, 25), "End": (160, 25)}[text] for text in texts]
+
+        monkeypatch.setattr("orbit.visual.visual_points", locate)
+        visual = dict(mode="视觉", visual="Start", path="贝塞尔")
+        await page.evaluate("window.events=[]", isolated_context=False)
+        assert (await act("左键", **visual))[0] == "完成"
+        assert (await act("拖拽", visual_target="End", **visual))[0] == "完成"
+        assert calls == [["Start"], ["Start", "End"]]
+        assert {"click:source", "mouseup:end"} <= set(await events())
+        await page.evaluate("""document.querySelector('#source').addEventListener('mouseenter', event => {
+            event.target.textContent = 'Changed';
+        }, {once:true})""")
         before = await events()
+        assert (await act("左键", **visual))[0] == "失败"
+        assert await events() == before
         for rule in ("button", "#missing"):
             assert (await act("左键"))[0] == "失败"
         rule = "#source"

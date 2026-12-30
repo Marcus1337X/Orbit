@@ -1,10 +1,11 @@
 import re
+from contextlib import asynccontextmanager
 from random import Random
 from time import monotonic
 
 
-ACTIONS = ("左键", "右键", "双击", "移动", "悬停", "滚动", "拖拽")
-LOCATIONS = ("元素", "坐标")
+ACTIONS = ("左键", "右键", "双击", "悬停", "滚动", "拖拽")
+LOCATIONS = ("元素", "视觉")
 PATHS = ("直线", "贝塞尔", "轨迹回放")
 EASING = ("匀速", "加速", "减速", "先加后减")
 OPTIONS = ("path", "track", "easing", "move_ms", "initial", "start_x", "start_y",
@@ -23,9 +24,9 @@ def mouse_fields(inputs):
         keys.add("aim")
         if inputs["aim"] == "偏移":
             keys.update({"offset_x", "offset_y"})
-    keys.update({"selector"} if element else {"x", "y"})
+    keys.add("selector" if element else "visual")
     if action == "拖拽":
-        keys.update({"target"} if element else {"to_x", "to_y"})
+        keys.add("target" if element else "visual_target")
     if action == "滚动":
         keys.update({"dx", "dy"})
     if action in ("左键", "右键", "双击", "拖拽"):
@@ -147,6 +148,59 @@ async def element_point(page, rule, point=None, *, scroll=True, offset=(0, 0)):
     return tuple(result)
 
 
+# 保留识别时的命中对象，悬停触发遮挡、位置或文字变化时禁止继续点击。
+VISUAL_CHECKS = f"""points => {{
+    const hit = {HIT_TEST};
+    return points.map(point => {{
+        const el = document.elementFromPoint(...point);
+        if (!el || !hit(el, point)) throw Error("目标文字所在位置不可操作");
+        const rect = el.getBoundingClientRect(), text = el.textContent;
+        return () => {{
+            const now = el.getBoundingClientRect();
+            return el.isConnected && el.textContent === text &&
+                now.x === rect.x && now.y === rect.y && now.width === rect.width && now.height === rect.height &&
+                document.elementFromPoint(...point) === el && !!hit(el, point);
+        }};
+    }});
+}}"""
+
+
+@asynccontextmanager
+async def mouse_targets(page, mode, drag, values):
+    if mode == "元素":
+        offset = (values.get("offset_x", 0), values.get("offset_y", 0))
+        source = await element_point(page, values["selector"], offset=offset)
+        end = await element_point(page, values["target"], scroll=False) if drag else source
+
+        async def verify(target=False):
+            if target:
+                await element_point(page, values["target"], end)
+            else:
+                await element_point(page, values["selector"], source)
+
+        if drag:
+            await verify()
+        yield source, end, verify
+        return
+
+    from .visual import visual_points
+
+    texts = [values["visual"]]
+    if drag:
+        texts.append(values["visual_target"])
+    points = await visual_points(page, texts)
+    checks = await page.evaluate_handle(VISUAL_CHECKS, points)
+
+    async def verify(target=False):
+        if not await checks.evaluate("(checks, index) => checks[index]()", int(target)):
+            raise ValueError("目标文字所在位置已变化，请重新识别")
+
+    try:
+        yield points[0], points[-1], verify
+    finally:
+        await checks.dispose()
+
+
 async def move_pointer(run, samples):
     start = monotonic()
     for at, pos in samples:
@@ -162,64 +216,45 @@ async def mouse_action(run, action, mode, move_ms, interval_ms, seed, path, easi
     page = run.page
     mouse = page.mouse
     drag = action == "拖拽"
-    element = mode == "元素"
     rng = Random(f"{seed}:{run.current.id}")
     duration, hold, interval = (rng.randint(*pair) for pair in (move_ms, hold_ms, interval_ms))
     start = (values["start_x"], values["start_y"]) if initial == "指定" else run.pointer
-    offset = (values.get("offset_x", 0), values.get("offset_y", 0))
-    if element:
-        source = await element_point(page, values["selector"], offset=offset)
-        if drag:
-            end = await element_point(page, values["target"], scroll=False)
-            await element_point(page, values["selector"], source)
-    else:
-        source = values["x"], values["y"]
-        if drag:
-            end = values["to_x"], values["to_y"]
-    width, height = await page.evaluate("[innerWidth, innerHeight]")
-    samples = list(motion(source if drag else start, end if drag else source,
-                          path, easing, duration, values.get("track")))
-    if initial == "指定" and not drag:
-        samples.insert(0, (0, start))
-    if any(not (0 <= x < width and 0 <= y < height) for _, (x, y) in [(0, source), (0, start), *samples]):
-        raise ValueError("坐标超出网页视口")
-    if drag:
+    async with mouse_targets(page, mode, drag, values) as (source, end, verify):
+        width, height = await page.evaluate("[innerWidth, innerHeight]")
+        samples = list(motion(source if drag else start, end, path, easing, duration, values.get("track")))
+        if any(not (0 <= x < width and 0 <= y < height) for _, (x, y) in [(0, source), (0, start), *samples]):
+            raise ValueError("坐标超出网页视口")
         if initial == "指定":
             await move_pointer(run, [(0, start)])
-        await move_pointer(run, [(0, source)])
-    else:
-        await move_pointer(run, samples)
-    if element:
-        await element_point(page, values["selector"], source)
-    if action == "滚动":
-        await mouse.wheel(values["dx"], values["dy"])
-    elif action not in ("悬停", "移动"):
-        button = "right" if action == "右键" else "left"
-        for count in range(1, 3 if action == "双击" else 2):
-            if element and drag:
-                await element_point(page, values["target"], end)
-            if element and count == 2:
-                await element_point(page, values["selector"], source)
-            try:
-                await mouse.down(button=button, click_count=count)
-                if hold:
-                    await run.delay(hold)
+        await move_pointer(run, [(0, source)] if drag else samples)
+        await verify()
+        if action == "滚动":
+            await mouse.wheel(values["dx"], values["dy"])
+        elif action != "悬停":
+            button = "right" if action == "右键" else "left"
+            for count in range(1, 3 if action == "双击" else 2):
                 if drag:
-                    if element:
-                        await element_point(page, values["target"], end)
-                    await move_pointer(run, samples)
-                    # HTML5 拖放要求目标收到 dragover 后才能释放。
-                    await mouse.move(*end)
-                    if element:
+                    await verify(target=True)
+                if count == 2:
+                    await verify()
+                try:
+                    await mouse.down(button=button, click_count=count)
+                    if hold:
+                        await run.delay(hold)
+                    if drag:
+                        await verify(target=True)
+                        await move_pointer(run, samples)
+                        # HTML5 拖放要求目标收到 dragover 后才能释放。
+                        await mouse.move(*end)
                         try:
-                            await element_point(page, values["target"], end)
+                            await verify(target=True)
                         except Exception:
                             await page.keyboard.press("Escape")
                             await mouse.move(*source)
                             run.pointer = source
                             raise
-            finally:
-                await mouse.up(button=button, click_count=count)
+                finally:
+                    await mouse.up(button=button, click_count=count)
     if interval:
         await run.delay(interval)
     return f"{action} · 种子 {seed} · 移动 {samples[-1][0]:g} 秒 · 按住 {hold/1000:g} 秒 · 间隔 {interval/1000:g} 秒"

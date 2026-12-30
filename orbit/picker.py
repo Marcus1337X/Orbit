@@ -50,7 +50,7 @@ RULE = r"""function() {
 }"""
 
 
-async def inspect_element(page, ready=None):
+async def inspect_element(page, ready=None, *, text=False):
     session = await page.context.new_cdp_session(page)
     result = asyncio.get_running_loop().create_future()
 
@@ -90,12 +90,19 @@ async def inspect_element(page, ready=None):
             "backendNodeId": node, "executionContextId": world["executionContextId"],
         })
         response = await session.send("Runtime.callFunctionOn", {
-            "objectId": obj["object"]["objectId"], "functionDeclaration": RULE,
+            "objectId": obj["object"]["objectId"],
+            "functionDeclaration": """function() {
+                const el = this.nodeType === 1 ? this : this.parentElement;
+                return (el.innerText || el.placeholder || el.textContent || '').trim();
+            }""" if text else RULE,
             "returnByValue": True,
         })
         if "exceptionDetails" in response:
             raise ValueError(response["result"]["description"].splitlines()[0])
-        return response["result"]["value"]
+        value = response["result"]["value"]
+        if text and not value:
+            raise ValueError("未读取到文字，请直接填写画面中的文字")
+        return value
     finally:
         page.remove_listener("close", closed)
         page.remove_listener("framenavigated", navigated)

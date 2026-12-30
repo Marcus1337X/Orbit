@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QKeySequenceEdit, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QPlainTextEdit, QPushButton
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Parameter, Step
@@ -146,9 +146,9 @@ def test_editor(qtbot, tmp_path):
         view.name_edit.setText("首页")
         def change_interval():
             dialog = QApplication.activeModalWidget()
-            mode = dialog.findChild(QComboBox)
-            assert mode.currentText() == "关闭"
-            mode.setCurrentText("固定时间")
+            modes = dialog.findChildren(QPushButton, "option")
+            assert modes[0].text() == "关闭" and modes[0].isChecked()
+            modes[1].click()
             dialog.findChild(QDoubleSpinBox).setValue(200)
             timeout = dialog.findChild(QDoubleSpinBox, "timeout")
             assert not timeout.text()
@@ -210,20 +210,19 @@ def test_step_catalog(qtbot, tmp_path):
         window.show()
         window.title_bar.tabs[1].click()
         view = window.flows
-        menu = QMenu(view)
-        view.node_actions(menu, "append")
-        categories = menu.actions()
+        dialog = view.step_dialog("append")
+        categories = dialog.findChildren(QLabel, "groupTitle")
+        buttons = dialog.findChildren(QPushButton, "nodeChoice")
         assert [a.text() for a in categories] == [
             "环境管理", "网页操作", "等待控制", "鼠标操作", "键盘操作", "数据获取", "条件判断", "循环控制"]
-        assert [a.text() for a in categories[0].menu().actions()] == [
+        assert [a.text() for a in buttons[:5]] == [
             "创建环境", "启动环境", "停止环境", "重置环境", "销毁环境"]
-        assert [len(a.menu().actions()) for a in categories[1:]] == [13, 7, 6, 3, 7, 9, 4]
+        assert len(buttons) == 54
         for category in categories:
-            assert category.menu().toolTipsVisible()
-            for action in category.menu().actions():
+            for action in (b for b in buttons if b.property("category") == category.text()):
                 title = action.text()
                 assert len(title) == 4 and action.toolTip() != title
-                action.trigger()
+                action.click()
                 assert view.current_step().name == title
                 panel = view.params.widget()
                 assert view.name_edit.isVisible() and not view.name_edit.isReadOnly()
@@ -237,17 +236,23 @@ def test_step_catalog(qtbot, tmp_path):
                     field.setText("Save")
                     assert view.current_step().parameters()["visual"] == "Save"
                 assert not panel.findChild(QComboBox, "input_action")
-                if title == "组合按键":
-                    key = panel.findChild(QKeySequenceEdit)
-                    key.setFocus()
-                    qtbot.keyClick(key, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
-                    assert view.current_step().parameters()["key"] == "Ctrl+B"
-                if title == "单独按键":
-                    panel.findChild(QComboBox, "input_key").setCurrentText("Tab")
-                    assert view.current_step().parameters()["key"] == "Tab"
+                if title in ("组合按键", "单独按键"):
+                    def choose_key():
+                        picker = QApplication.activeModalWidget()
+                        if title == "组合按键":
+                            qtbot.keyClick(picker, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
+                            picker.confirm.click()
+                        else:
+                            picker.keys["Tab"][0].click()
+                    QTimer.singleShot(0, choose_key)
+                    panel.findChild(QPushButton, "sideAction").click()
+                    expected = "Ctrl+B" if title == "组合按键" else "Tab"
+                    assert view.current_step().parameters()["key"] == expected
                 if title == "输入文本":
                     assert not panel.findChild(QComboBox, "input_entry")
-                    assert panel.findChild(QComboBox, "input_clear").isVisible()
+                    yes = next(b for b in panel.findChildren(QPushButton, "option") if b.text() == "是")
+                    yes.click()
+                    assert view.current_step().inputs["clear"] == "是"
                 if title == "滚动页面":
                     assert not panel.findChild(QComboBox, "input_mode")
                     assert view.current_step().parameters()["amount"] == 500
@@ -256,11 +261,11 @@ def test_step_catalog(qtbot, tmp_path):
                     panel.findChild(QLineEdit, "input_maximum").setText("0.8")
                     assert view.current_step().parameters()["period"] == (200, 800)
                 if title == "鼠标拖拽":
-                    mode = panel.findChild(QComboBox, "input_mode")
-                    assert [mode.itemText(i) for i in range(mode.count())] == ["元素定位", "视觉定位"]
-                    mode.setCurrentIndex(1)
-                    assert panel.findChild(QLineEdit, "input_visual").placeholderText()
-        assert len(view.steps) == sum(len(a.menu().actions()) for a in categories)
+                    mode = [b for b in panel.findChildren(QPushButton, "option") if b.property("choice") == "mode"]
+                    assert [b.text() for b in mode] == ["元素", "视觉"]
+                    mode[1].click()
+                    assert view.params.widget().findChild(QLineEdit, "input_visual").placeholderText()
+        assert len(view.steps) == len(buttons)
     finally:
         window.close()
         assert window.worker.wait(5000)

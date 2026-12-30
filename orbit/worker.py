@@ -93,6 +93,16 @@ class BrowserWorker(QThread):
             raise ValueError("请仅保留一个可见的浏览器窗口")
         page = pages[0]
         await page.bring_to_front()
+        if action.startswith("文字"):
+            from .visual import screen_count
+            if action == "文字拾取":
+                rule = await inspect_element(page, text=True)
+                if not rule:
+                    return "", "已取消"
+            count = await screen_count(page, rule)
+            if not count:
+                return "", "当前画面未识别到该文字"
+            return rule if action == "文字拾取" else "", f"识别到 {count} 处"
         if action == "拾取":
             rule = await inspect_element(page)
             if not rule:

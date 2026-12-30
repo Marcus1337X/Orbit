@@ -24,9 +24,9 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
         async def events():
             return await page.evaluate("window.events", isolated_context=False)
 
-        async def pick(cancel=False):
+        async def pick(cancel=False, text=False):
             ready = asyncio.Event()
-            task = asyncio.create_task(inspect_element(page, ready))
+            task = asyncio.create_task(inspect_element(page, ready, text=text))
             await asyncio.wait_for(ready.wait(), 5)
             await page.mouse.move(40, 25)
             if cancel:
@@ -36,6 +36,7 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
             return await asyncio.wait_for(task, 5)
 
         assert await pick(True) == ""
+        assert await pick(text=True) == "Start"
         rule = await pick()
         assert rule == "#source"
         assert not await events()

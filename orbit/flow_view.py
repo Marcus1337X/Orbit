@@ -6,12 +6,12 @@ from dataclasses import replace
 from sqlite3 import Error as DatabaseError
 
 from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize, QItemSelectionModel
-from PySide6.QtGui import QColor, QBrush, QKeySequence, QValidator
+from PySide6.QtGui import QColor, QBrush, QValidator
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QLayout, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QDoubleSpinBox,
-    QKeySequenceEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QButtonGroup, QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .environments import Environment, PREVIEW_ID
@@ -53,7 +53,7 @@ HELP = {
 
 
 PLACEHOLDERS = {
-    "name": "留空自动命名", "url": "https://example.com", "selector": "点击拾取，或填写定位规则",
+    "name": "留空自动命名", "url": "https://example.com", "selector": "拾取或填写定位规则",
     "target": "拾取拖拽终点", "visual": "例如：下一页", "visual_target": "例如：回收站",
     "file": "选择文件路径", "text": "输入文字或插入变量", "prompt": "填写弹窗内容，可留空",
     "attribute": "例如：href", "items": "选择列表变量", "left": "例如：{{数量}}", "right": "例如：10",
@@ -84,17 +84,6 @@ def button(text, glyph, callback, *, primary=False, compact=False):
     if callback is not None:
         widget.clicked.connect(callback)
     return widget
-
-
-# Qt 与浏览器对部分主键使用不同名称，修饰键保持不变。
-QT_KEYS = {"Return": "Enter", "Esc": "Escape", "Del": "Delete", "Ins": "Insert",
-           "PgUp": "PageUp", "PgDown": "PageDown", "Up": "ArrowUp", "Down": "ArrowDown",
-           "Left": "ArrowLeft", "Right": "ArrowRight", "Backtab": "Tab"}
-
-
-def shortcut_name(value, aliases):
-    prefix, sep, key = value.rpartition("+")
-    return prefix + sep + aliases.get(key, key)
 
 
 def combo():
@@ -177,10 +166,10 @@ class StepTree(QTreeWidget):
         rect = option.rect.adjusted(self.visualRect(index).left() - 4, 5, -10, -5)
         selected = self.selectionModel().isSelected(index)
         if branch is None:
-            color = "#e4edf5" if selected else "#ffffff"
-            border = "#99afc4" if selected else "#dce2e8"
+            color = "#edf4ff" if selected else "#ffffff"
+            border = "#5084ff" if selected else "#dce2ec"
         else:
-            color = "#f1f4f7" if branch else "#eaf5f1"
+            color = "#e6eaf1" if branch else "#e4eeff"
             border = color
         painter.save()
         painter.setRenderHint(painter.RenderHint.Antialiasing)
@@ -269,7 +258,7 @@ class FlowView(QWidget):
         self.single_button = button("单步", "step-forward", self.single)
         self.pause_button = button("暂停", "pause", self.pause)
         self.stop_button = button("停止", "square", self.stop)
-        self.add = button("步骤", "plus", self.add_menu)
+        self.add = button("步骤", "plus", lambda: self.add_menu())
         self.scripts = button("脚本", "code-xml", self.edit_scripts)
         self.scripts.setToolTip("管理和测试 Python 脚本，返回的内容可供键盘输入。")
         self.variables = button("变量", "variable", lambda: self.edit_flow("变量"))
@@ -301,7 +290,7 @@ class FlowView(QWidget):
         self.tree.moved.connect(self.sync_tree)
         body.addWidget(self.tree, 1)
         self.inspector = QFrame(objectName="inspector")
-        self.inspector.setFixedWidth(272)
+        self.inspector.setFixedWidth(324)
         body.addWidget(self.inspector)
         details = QVBoxLayout(self.inspector)
         details.setContentsMargins(0, 0, 0, 0)
@@ -502,15 +491,22 @@ class FlowView(QWidget):
         layout.addLayout(fields)
 
         def choice(label, options, value, help_text):
-            box = combo()
             if step:
-                box.addItem("跟随流程", None)
+                options.insert(0, ("跟随流程", None))
+            group = QButtonGroup(dialog)
+            row = QHBoxLayout()
+            row.setSpacing(8)
             for caption, data in options:
-                box.addItem(caption, data)
-            box.setCurrentIndex(box.findData(value) if value is not None else 0)
-            box.setToolTip(help_text)
-            fields.addRow(label, box)
-            return box
+                item = QPushButton(caption, objectName="option")
+                item.setAutoDefault(False)
+                item.setProperty("value", data)
+                item.setToolTip(help_text)
+                item.setCheckable(True)
+                item.setChecked(data == value)
+                group.addButton(item)
+                row.addWidget(item, 1)
+            fields.addRow(label, row)
+            return group
 
         mode = ("区间时间" if target.interval_max is not None else "固定时间" if target.interval
                 else "关闭" if target.interval == 0 else None)
@@ -528,39 +524,52 @@ class FlowView(QWidget):
         if not step or not (step.timed_wait or step.kind == "control"):
             hint = f"跟随流程 {self.flow.default_timeout(step):g}" if step else "默认 30，环境操作 120"
             timeout = timeout_field(fields, "超时时间", target.timeout, hint)
-        failure = choice("失败处理", [("停止流程", "stop"), ("跳过并继续", "continue")], target.on_error,
-                         "重试后仍然失败时，停止流程或跳过该步骤及其子步骤。")
-        retries = choice("重试次数", [("不重试" if not i else f"{i} 次", i) for i in range(11)], target.retries,
-                         "失败后重复执行当前步骤。涉及提交或写入的操作可能重复生效。")
-        screenshot = choice("失败截图", [("开启", True), ("关闭", False)], target.screenshot,
-                            "最后一次尝试失败时保存网页截图，可在日志中查看路径。")
-        if timeout is None:
-            for widget in (failure, retries, screenshot):
-                fields.setRowVisible(widget, False)
+            failure = choice("失败处理", [("停止流程", "stop"), ("跳过并继续", "continue")], target.on_error,
+                             "重试后仍然失败时，停止流程或跳过该步骤及其子步骤。")
+            retries = QSpinBox()
+            retries.setRange(-1 if step else 0, 10)
+            retries.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            if step:
+                retries.setSpecialValueText("跟随流程")
+            retries.setValue(target.retries if target.retries is not None else -1)
+            retries.setToolTip("失败后重复执行当前步骤。涉及提交或写入的操作可能重复生效。")
+            retry_line = QHBoxLayout()
+            retry_line.setSpacing(8)
+            retry_line.addWidget(retries, 1)
+            for text, hint, callback in (("−", "减少一次重试。设为 0 时不重试。", retries.stepDown),
+                                         ("＋", "增加一次重试，最多 10 次。", retries.stepUp)):
+                control = QPushButton(text, objectName="sideAction")
+                control.setToolTip(hint)
+                control.setAutoDefault(False)
+                control.clicked.connect(callback)
+                retry_line.addWidget(control)
+            fields.addRow("重试次数", retry_line)
+            screenshot = choice("失败截图", [("开启", True), ("关闭", False)], target.screenshot,
+                                "最后一次尝试失败时保存网页截图，可在日志中查看路径。")
         save = button("保存", "settings", dialog.accept, primary=True)
         fields.addRow(save)
 
         def refresh():
-            mode = interval.currentData()
+            mode = interval.checkedButton().property("value")
             ranged = mode == "区间时间"
             label.setText("最短时间" if ranged else "等待时间")
             fields.setRowVisible(minimum, ranged or mode == "固定时间")
             fields.setRowVisible(maximum, ranged)
-            dialog.setFixedSize(320, dialog.sizeHint().height())
+            dialog.setFixedSize(520, dialog.sizeHint().height())
 
-        interval.currentIndexChanged.connect(refresh)
+        interval.buttonClicked.connect(refresh)
         minimum.valueChanged.connect(maximum.setMinimum)
         maximum.setMinimum(minimum.value())
         refresh()
         if dialog.exec():
-            mode = interval.currentData()
+            mode = interval.checkedButton().property("value")
             target.interval = None if mode is None else 0 if mode == "关闭" else minimum.value()
             target.interval_max = maximum.value() if mode == "区间时间" else None
             if timeout is not None:
                 target.timeout = timeout.value() or (None if step else 0)
-            target.on_error = failure.currentData()
-            target.retries = retries.currentData()
-            target.screenshot = screenshot.currentData()
+                target.on_error = failure.checkedButton().property("value")
+                target.retries = retries.value() if retries.value() >= 0 else None
+                target.screenshot = screenshot.checkedButton().property("value")
             self.commit()
             self.show_parameters()
         dialog.deleteLater()
@@ -701,7 +710,7 @@ class FlowView(QWidget):
                             group.setSizeHint(0, QSize(0, 44))
                             group.setText(0, label)
                             group.setText(1, "＋ 添加")
-                            group.setForeground(0, QBrush(QColor("#475569" if otherwise else "#13735d")))
+                            group.setForeground(0, QBrush(QColor("#475569" if otherwise else "#2159ca")))
                             group.setForeground(1, QBrush(QColor("#475569")))
                             group.setToolTip(0, f"条件{'不成立' if otherwise else '成立'}时执行。点击添加步骤。")
                             populate(group, (child for child in step.children if child.otherwise == otherwise))
@@ -829,20 +838,66 @@ class FlowView(QWidget):
         self.commit()
         self.render(selected)
 
-    def node_actions(self, menu, position):
-        for category, entries in CATALOG.items():
-            group = menu.addMenu(icon(NODES[entries[0][1]].icon), category)
-            group.setToolTipsVisible(True)
-            for title, kind, preset, help_text in entries:
-                action = group.addAction(title)
-                action.setToolTip(help_text)
-                action.triggered.connect(lambda checked=False, k=kind, p=preset: self.add_step(k, position, p))
+    def step_dialog(self, position):
+        dialog = QDialog(self, objectName="stepDialog")
+        titles = {"append": "添加步骤", "before": "向前插入", "after": "向后插入",
+                  "child": "添加子步骤", "else": "否 · 添加步骤"}
+        title = titles[position]
+        if position == "child" and self.current_step().kind == "if":
+            title = "是 · 添加步骤"
+        dialog.setWindowTitle(title)
+        outer = QVBoxLayout(dialog)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        header = TitleBar(dialog, "plus")
+        outer.addWidget(header)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget(objectName="catalog")
+        layout = QVBoxLayout(body)
+        wide = self.width() >= 1300
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14 if wide else 10)
+        columns = 7 if self.width() >= 900 else 6
 
-    def add_menu(self):
-        menu = QMenu(self)
-        self.node_actions(menu, "append")
-        menu.exec(self.add.mapToGlobal(self.add.rect().bottomLeft()))
-        menu.deleteLater()
+        def choose(kind, preset):
+            dialog.accept()
+            self.add_step(kind, position, preset)
+
+        for category, entries in CATALOG.items():
+            row = QHBoxLayout()
+            row.setSpacing(14)
+            title = QLabel(category, objectName="groupTitle")
+            title.setFixedWidth(84 if wide else 70)
+            title.setFixedHeight(42 if wide else 34)
+            row.addWidget(title, 0, Qt.AlignmentFlag.AlignTop)
+            grid = QGridLayout()
+            grid.setSpacing(8)
+            for column in range(columns):
+                grid.setColumnStretch(column, 1)
+            for index, (name, kind, preset, hint) in enumerate(entries):
+                item = QPushButton(name, objectName="nodeChoice")
+                item.setProperty("category", category)
+                item.setToolTip(hint)
+                item.setAutoDefault(False)
+                item.setCursor(Qt.CursorShape.PointingHandCursor)
+                item.setFixedHeight(42 if wide else 34)
+                item.clicked.connect(lambda _, k=kind, p=preset: choose(k, p))
+                grid.addWidget(item, *divmod(index, columns))
+            row.addLayout(grid, 1)
+            layout.addLayout(row)
+        layout.addStretch()
+        area.setWidget(body)
+        outer.addWidget(area)
+        dialog.setFixedSize(min(self.width() - 40, 1120 if wide else 900),
+                            min(self.window().height() - 32, body.sizeHint().height() + header.height() + 4))
+        return dialog
+
+    def add_menu(self, position="append"):
+        dialog = self.step_dialog(position)
+        dialog.exec()
+        dialog.deleteLater()
 
     def history_menu(self, menu):
         menu.addSeparator()
@@ -855,11 +910,7 @@ class FlowView(QWidget):
         if self.phase or otherwise is None:
             return
         self.tree.setCurrentItem(item.parent())
-        menu = QMenu(self)
-        self.node_actions(menu, "else" if otherwise else "child")
-        rect = self.tree.visualItemRect(item)
-        menu.exec(self.tree.viewport().mapToGlobal(rect.bottomLeft()))
-        menu.deleteLater()
+        self.add_menu("else" if otherwise else "child")
 
     def step_menu(self, point):
         item = self.tree.itemAt(point)
@@ -886,10 +937,10 @@ class FlowView(QWidget):
         start.triggered.connect(lambda: self.start(step.id))
         menu.addSeparator()
         if step.kind == "if":
-            self.node_actions(menu.addMenu("是"), "child")
-            self.node_actions(menu.addMenu("否"), "else")
+            menu.addAction("是 · 添加步骤", lambda: self.add_menu("child"))
+            menu.addAction("否 · 添加步骤", lambda: self.add_menu("else"))
         elif step.kind != "control":
-            self.node_actions(menu.addMenu("添加子步骤"), "child")
+            menu.addAction("添加子步骤", lambda: self.add_menu("child"))
         if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
             def switch_branch():
                 step.otherwise = not step.otherwise
@@ -898,7 +949,7 @@ class FlowView(QWidget):
                 self.render(step.id)
             menu.addAction("改为是" if step.otherwise else "改为否", switch_branch)
         for label, pos in (("向前插入", "before"), ("向后插入", "after")):
-            self.node_actions(menu.addMenu(label), pos)
+            menu.addAction(label, lambda checked=False, p=pos: self.add_menu(p))
         menu.addAction("独立设置", lambda: self.edit_settings(step))
         menu.addAction("移除断点" if step.breakpoint else "设置断点", self.toggle_breakpoint)
         menu.addAction("复制", self.copy_selected)
@@ -916,6 +967,127 @@ class FlowView(QWidget):
             self.name_edit.setFocus()
             self.name_edit.selectAll()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.inspector.setFixedWidth(max(324, min(504, round(self.width() * .27))))
+        self.sidebar.setFixedWidth(max(SIDEBAR_WIDTH, min(288, round(self.width() * .16))))
+        wide = self.width() >= 1300
+        if self.property("wide") != wide:
+            self.setProperty("wide", wide)
+            for child in self.findChildren(QWidget):
+                child.style().unpolish(child)
+                child.style().polish(child)
+            for control in (self.run_button, self.single_button, self.pause_button, self.stop_button,
+                            self.add, self.scripts, self.variables, self.preferences):
+                control.setFixedHeight(42 if wide else 34)
+            self.space_form()
+
+    def space_form(self):
+        panel = self.params.widget()
+        if panel:
+            card = panel.findChild(QFrame, "paramCard")
+            if card:
+                gap = 20 if self.property("wide") else 12
+                card.layout().setContentsMargins(gap, gap, gap, gap)
+                card.layout().setVerticalSpacing(14 if self.property("wide") else 8)
+
+    def options(self, form, title, key, entries, value, callback, columns=0):
+        form.addRow(QLabel(title, objectName="groupTitle"))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        group = QButtonGroup(form.parentWidget())
+        for i, (name, caption, tip) in enumerate(entries):
+            control = QPushButton(caption, objectName="option")
+            control.setProperty("choice", key)
+            control.setProperty("value", name)
+            control.setToolTip(tip)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
+            control.setCheckable(True)
+            control.setChecked(value == name)
+            group.addButton(control)
+            row, col = divmod(i, columns or len(entries))
+            grid.addWidget(control, row, col)
+            grid.setColumnStretch(col, 1)
+            control.clicked.connect(lambda _, v=name: callback(v))
+        form.addRow(grid)
+
+    def operation_form(self, form, step):
+        data = step.inputs
+
+        def change(key, value):
+            if data[key] == value:
+                return
+            previous = step_title(step)
+            data[key] = value
+            if step.name == previous:
+                step.name = step_title(step)
+            self.renumber()
+            self.save_timer.start()
+            self.show_parameters()
+
+        def choices(title, key, entries, columns=0):
+            self.options(form, title, key, entries, data[key], lambda v: change(key, v), columns)
+
+        if step.kind == "mouse":
+            choices("操作方式", "action", [(p["action"], p["action"], tip)
+                    for _, _, p, tip in CATALOG["鼠标操作"]], 3)
+        else:
+            choices("操作方式", "action", [("输入文本", "文本", STEP_HELP["输入文本"]),
+                                         ("按键", "按键", "选择单个按键或组合快捷键。")])
+        rule = QFrame(objectName="sectionRule")
+        rule.setFixedHeight(1)
+        form.addRow(rule)
+        if step.kind == "mouse":
+            if data["action"] == "滚动":
+                choices("滚动方向", "direction", [(d, d[:2], d + "网页或指定区域。")
+                                                for d in ("向上滚动", "向下滚动", "向左滚动", "向右滚动")], 2)
+            else:
+                choices("定位方式", "mode", [("元素", "元素", "拾取网页元素或填写定位规则。"),
+                                           ("视觉", "视觉", "识别当前视窗中的文字，包括图片内的文字。")])
+        elif data["action"] == "输入文本":
+            choices("输入来源", "source", [("固定文本", "固定文本", "输入指定文本或引用变量。"),
+                                         ("脚本输出", "脚本输出", "使用脚本 main() 返回的内容。")])
+        else:
+            combination = "+" in data["key"] and len(data["key"]) > 1
+
+            def switch_type(value):
+                if combination != (value == "组合键"):
+                    change("key", "Ctrl+A" if value == "组合键" else "Enter")
+
+            self.options(form, "按键类型", "key_type",
+                         [("单键", "单键", STEP_HELP["单独按键"]), ("组合键", "组合键", STEP_HELP["组合按键"])],
+                         "组合键" if combination else "单键", switch_type)
+            form.addRow(QLabel("已选按键"))
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            display = QFrame(objectName="keyDisplay")
+            keys = QHBoxLayout(display)
+            keys.setContentsMargins(8, 4, 8, 4)
+            keys.setSpacing(3)
+            parts = data["key"].split("+")
+            if data["key"].endswith("+"):
+                parts[-2:] = ["+"]
+            for i, part in enumerate(parts):
+                if i:
+                    keys.addWidget(QLabel("+"))
+                cap = QLabel(part, objectName="keyCap")
+                cap.setToolTip(part)
+                keys.addWidget(cap)
+            keys.addStretch()
+            line.addWidget(display, 1)
+
+            def select():
+                from .key_picker import pick_key
+                value = pick_key(self, data["key"], combination)
+                if value:
+                    change("key", value)
+
+            choose = QPushButton("选择", objectName="sideAction")
+            choose.setToolTip("打开键盘，选择要按下的按键。")
+            choose.clicked.connect(select)
+            line.addWidget(choose)
+            form.addRow(line)
+
     def show_parameters(self):
         step = self.current_step()
         self.has_selector = False
@@ -923,7 +1095,7 @@ class FlowView(QWidget):
         column = QVBoxLayout(panel)
         column.setContentsMargins(12, 12, 12, 12)
         column.setSpacing(6)
-        basic = QWidget()
+        basic = QFrame(objectName="paramCard")
         form = QFormLayout(basic)
         form.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         form.setContentsMargins(0, 0, 0, 0)
@@ -944,6 +1116,8 @@ class FlowView(QWidget):
         name_label.setMinimumWidth(84)
         form.addRow(name_label, self.name_edit)
         column.addWidget(basic)
+        if step.kind in ("mouse", "keyboard"):
+            self.operation_form(form, step)
         self.input_form(step.kind, form, step.inputs, lambda: changed())
         output = None
         if step.output or step.kind == "data" or step.inputs.get("action") in ("获取标题", "获取网址"):
@@ -989,6 +1163,7 @@ class FlowView(QWidget):
         if timeout is not None:
             timeout.valueChanged.connect(changed)
         self.params.setWidget(panel)
+        self.space_form()
 
     def variable_names(self):
         names = dict.fromkeys(self.flow.variables)
@@ -1040,7 +1215,7 @@ class FlowView(QWidget):
             for key, (layout, group) in rows.items():
                 for row in group:
                     layout.setRowVisible(row, key in active)
-            self.has_selector = "selector" in active
+            self.has_selector = "selector" in active or "visual" in active
 
         def update(key, value):
             data[key] = value
@@ -1051,31 +1226,29 @@ class FlowView(QWidget):
 
         active = node.fields(data)
         ordered = list(specs)
-        if kind == "keyboard":
-            ordered.remove("source")
-            ordered.insert(1, "source")
         if operation == "滚动":
             ordered = ["direction", "amount", "selector"]
         for key in ordered:
             spec = specs[key]
             if key in ("action", "condition", "read", "test") or (kind == "loop" and key == "mode"):
                 continue
-            if key not in active and not (
-                (kind == "mouse" and operation != "滚动" and key in ("selector", "visual", "target", "visual_target"))
-                or (kind == "keyboard" and operation == "输入文本" and key in ("text", "script"))
-                or (operation == "处理弹窗" and key == "prompt")
-            ):
+            if kind in ("keyboard", "mouse") and key in ("mode", "direction", "source", "key"):
+                continue
+            if key not in active and not (operation == "处理弹窗" and key == "prompt"):
                 continue
             value = data[key]
             label_text = spec.label
             if key == "right" and data.get("test") != "变量比较":
                 label_text = "匹配内容"
-            if operation == "拖拽" and key in ("selector", "visual"):
-                label_text = "起点元素" if key == "selector" else "起点文字"
             if key == "file" and operation != "上传文件":
                 label_text = "保存路径"
-            if key == "key" and "+" in value and len(value) > 1:
-                label_text = "按键组合"
+            if spec.choices and key in ("mode", "launch", "by", "reply", "clear"):
+                hint = CHOICE_HELP[key]
+                if key == "mode" and kind == "environment":
+                    hint = "有头显示浏览器窗口，无头在后台运行。"
+                self.options(form, label_text, key, [(v, v, hint) for v in spec.choices], value,
+                             lambda v, k=key: update(k, v))
+                continue
             if key == "period":
                 low, _, high = value.partition("-")
                 start = form.rowCount()
@@ -1093,33 +1266,9 @@ class FlowView(QWidget):
                     form.addRow(label, row)
                 rows[key] = form, range(start, form.rowCount())
                 continue
-            if key == "key":
-                if label_text == "按键组合":
-                    aliases = {name: qt for qt, name in QT_KEYS.items() if qt != "Backtab"}
-                    sequence = QKeySequence(shortcut_name(value, aliases))
-                    edit = QKeySequenceEdit(sequence)
-                    edit.setMaximumSequenceLength(1)
-                    edit.setFinishingKeyCombinations([])
-                    edit.setToolTip("点击此处，直接按下组合键，例如 Ctrl+A。")
-                    def record(seq):
-                        text = seq.toString(QKeySequence.SequenceFormat.PortableText)
-                        update("key", shortcut_name(text, QT_KEYS))
-                    edit.keySequenceChanged.connect(record)
-                else:
-                    edit = combo()
-                    edit.setEditable(True)
-                    edit.addItems(["Enter", "Tab", "Escape", "Space", "Backspace", "Delete",
-                                   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End",
-                                   "PageUp", "PageDown", *[f"F{i}" for i in range(1, 13)]])
-                    edit.setCurrentText(value)
-                    edit.setToolTip("选择常用按键，也可输入单个字母、数字或按键名称。")
-                    edit.currentTextChanged.connect(lambda text: update("key", text))
-                edit.setObjectName("input_key")
-                form.addRow(label_text, edit)
-                continue
             if key == "script":
                 edit = combo()
-                edit.setPlaceholderText("选择脚本")
+                edit.setPlaceholderText("选择已保存的脚本")
                 for uid, (name, _) in self.store.scripts().items():
                     edit.addItem(name, uid)
                 edit.setCurrentIndex(edit.findData(value))
@@ -1127,15 +1276,13 @@ class FlowView(QWidget):
             elif spec.choices:
                 edit = combo()
                 for option in spec.choices:
-                    caption = option
-                    if kind == "mouse" and key == "mode":
-                        caption += "定位"
-                    edit.addItem(caption, option)
+                    edit.addItem(option, option)
                 edit.setCurrentIndex(edit.findData(value))
                 edit.currentIndexChanged.connect(lambda _, k=key, field=edit: update(k, field.currentData()))
             elif key == "text":
                 edit = QPlainTextEdit()
-                edit.setFixedHeight(66)
+                edit.setMinimumHeight(84)
+                edit.setMaximumHeight(130)
                 edit.setPlainText(value)
                 edit.setToolTip("保留原有空格和换行。可引用变量，输入完成后将自动核对内容。")
                 edit.textChanged.connect(lambda field=edit: update("text", field.document().toRawText().replace("\u2029", "\n")))
@@ -1185,14 +1332,10 @@ class FlowView(QWidget):
                 edit.textChanged.connect(lambda text, k=key: update(k, text))
             if isinstance(edit, QComboBox):
                 hint = CHOICE_HELP[key]
-                if kind == "environment" and key == "mode":
-                    hint = "有头会显示浏览器窗口，无头在后台运行。"
                 edit.setToolTip(hint)
             else:
                 placeholder = PLACEHOLDERS.get(key, "")
-                if key == "visual" and operation == "拖拽":
-                    placeholder = "例如：文件"
-                elif key == "match":
+                if key == "match":
                     placeholder = "输入序号、标题或网址"
                 elif key == "right" and data["test"] != "变量比较":
                     placeholder = "例如：login" if data["test"] == "网址包含内容" else "例如：操作成功"
@@ -1215,20 +1358,31 @@ class FlowView(QWidget):
                     label.addWidget(choose)
                 form.addRow(label)
                 form.addRow(edit)
-            elif spec.parse is selector:
+            elif spec.parse is selector or key in ("visual", "visual_target"):
+                visual = key.startswith("visual")
+                drag = operation == "拖拽"
+                if drag:
+                    if key in ("selector", "visual"):
+                        form.addRow(QLabel("路径设定", objectName="groupTitle"))
+                    edit.setPlaceholderText("起点对象" if key in ("selector", "visual") else "终点对象")
+                else:
+                    form.addRow(QLabel("操作对象" if kind == "mouse" else label_text))
                 actions = QHBoxLayout()
                 actions.setSpacing(6)
-                actions.addWidget(QLabel(label_text))
-                actions.addStretch()
-                for label, glyph in (("拾取", "mouse-pointer-2"), ("验证", "eye")):
-                    actions.addWidget(button(label, glyph, lambda _, a=label, e=edit: self.pick(a, e)))
+                actions.addWidget(edit, 1)
+                pick = QPushButton("拾取", objectName="sideAction")
+                pick.setToolTip("点选网页中的文字，填入当前步骤。" if visual else HELP["拾取"])
+                pick.clicked.connect(lambda _, e=edit: self.pick("拾取", e))
+                actions.addWidget(pick)
+                verify = button("验证", "eye", lambda _, e=edit: self.pick("验证", e), compact=True)
+                verify.setToolTip("验证当前画面能否识别此文字。" if visual else HELP["验证"])
+                actions.addWidget(verify)
                 form.addRow(actions)
-                form.addRow(edit)
             elif key in ("amount", "duration"):
                 row = QHBoxLayout()
                 row.setSpacing(6)
                 row.addWidget(edit)
-                row.addWidget(QLabel("px" if key == "amount" else "秒"))
+                row.addWidget(QLabel("像素" if key == "amount" else "秒"))
                 form.addRow(label_text, row)
             else:
                 form.addRow(label_text, edit)
@@ -1268,6 +1422,8 @@ class FlowView(QWidget):
         self.tree.setEnabled(False)
         self.refresh_controls()
         self.stop_button.setToolTip("取消本次拾取或验证，保留原有设置。")
+        if field.objectName().startswith("input_visual"):
+            action = "文字" + action
         self.main.worker.request_picker(env.id, action, rule)
 
     def picked(self, value, status):

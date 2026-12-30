@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton, QStyle
+from PySide6.QtWidgets import QLineEdit, QPushButton, QStyle
 
 from orbit.__main__ import OrbitStyle
 from orbit.environments import EnvironmentStore
@@ -75,11 +75,17 @@ def test_mouse_form(tmp_path, qtbot):
         view = window.flows
         panel = view.params.widget()
         assert panel.findChild(QLineEdit, "input_target").isVisible()
-        panel.findChild(QComboBox, "input_mode").setCurrentText("视觉定位")
-        assert not panel.findChild(QLineEdit, "input_selector").isVisible()
+        next(b for b in panel.findChildren(QPushButton, "option") if b.text() == "视觉").click()
+        panel = view.params.widget()
+        assert not panel.findChild(QLineEdit, "input_selector")
         assert panel.findChild(QLineEdit, "input_visual_target").isVisible()
         panel.findChild(QLineEdit, "input_visual").setText("文件")
         panel.findChild(QLineEdit, "input_visual_target").setText("回收站")
+        view.name_edit.setText("拖动文件")
+        next(b for b in panel.findChildren(QPushButton, "option") if b.text() == "左键").click()
+        assert view.current_step().name == "拖动文件"
+        assert view.current_step().parameters() == {"action": "左键", "mode": "视觉", "visual": "文件"}
+        panel = view.params.widget()
         assert view.name_edit.isVisible()
         assert not panel.findChild(QLineEdit, "input_move_ms")
         assert not any(b.text() in ("更多设置", "恢复默认") for b in panel.findChildren(QPushButton))

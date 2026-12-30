@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 
 from orbit.environments import EnvironmentStore
 from orbit.flow_files import export_flow, import_flow, read_flow
@@ -86,18 +87,18 @@ def test_multi_edit_history(qtbot, tmp_path):
         view.tree.selectAll()
         view.copy_selected()
         view.names.setCurrentRow(1)
-        view.paste.click()
+        window.activateWindow()
+        view.tree.setFocus()
+        qtbot.waitUntil(lambda: view.tree.hasFocus())
+        qtbot.keyClick(view.tree, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
         assert len(view.steps) == 3
         assert not set(view.steps).intersection({first.id, second.id})
-        view.undo.click()
+        qtbot.keyClick(view.tree, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
         assert db.load(other).steps == []
-        view.redo.click()
+        qtbot.keyClick(view.tree, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
         assert len(db.load(other).steps) == 2
         view.toggle_breakpoint()
         assert db.load(other).steps[0].breakpoint
-        view.interval.setValue(0.1)
-        view.flush()
-        assert db.load(other).interval == 0.1
         view.add_step("keyboard")
         qtbot.waitUntil(lambda: view.params.widget().height() >= view.params.widget().minimumSizeHint().height())
     finally:

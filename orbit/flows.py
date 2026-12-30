@@ -215,6 +215,8 @@ class Step:
                     raw = REFERENCE.sub(substitute, raw)
                 except KeyError as error:
                     raise ValueError(f"变量未定义：{error.args[0]}") from error
+            if key == "right" and inputs["test"] != "变量比较" and not raw.strip():
+                raise ValueError("请填写匹配内容")
             result[key] = spec.parse(raw)
         return result
 
@@ -376,7 +378,8 @@ class FlowRun:
         self.task = asyncio.current_task()
         self.emit(RunEvent("运行中"))
         self.active = {s.id for s, active in self.plan if active}
-        self.failed = self.previous = False
+        self.failed = False
+        self.previous_success = None
         self.iterations = self.depth = 0
         status = await self.sequence(self.flow.steps)
         if status == "停止":
@@ -401,17 +404,17 @@ class FlowRun:
                 continue
             if step.breakpoint:
                 self.report(step, "断点")
-            if (step.breakpoint or (self.single and self.previous)) and self.gate.is_set():
+            if (step.breakpoint or (self.single and self.previous_success is not None)) and self.gate.is_set():
                 self.pause()
             await self.gate.wait()
             interval = self.flow.interval if step.interval is None else step.interval
-            if self.previous and interval:
+            if self.previous_success is not None and interval:
                 await self.delay(interval * 1000)
             await self.gate.wait()
             self.current = step
-            self.previous = True
             self.report(step, "执行中")
             ok, value = await self.attempt(step)
+            self.previous_success = ok
             self.current = None
             if not ok:
                 if step.on_error == "stop":

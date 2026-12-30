@@ -7,7 +7,7 @@ from sqlite3 import Error as DatabaseError
 from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize, QItemSelectionModel
 from PySide6.QtGui import QColor, QBrush, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QSpinBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
+    QAbstractItemView, QApplication, QCheckBox, QSpinBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QLayout, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QDoubleSpinBox,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -24,16 +24,13 @@ COLORS = {"执行中": "#0369a1", "成功": "#087c60", "失败": "#c73753", "跳
 HELP = {
     "导入": "从 JSON 文件添加独立流程。同名流程不会被覆盖。",
     "导出": "导出流程、引用的脚本和操作默认值。请勿分享包含隐私的文件。",
-    "撤销": "撤销上一次步骤或参数修改。Ctrl+Z",
-    "重做": "恢复刚撤销的修改。Ctrl+Y",
-    "粘贴": "在当前步骤后插入复制的步骤，可跨流程粘贴。Ctrl+V",
     "实时变量": "展开或收起本次运行中各变量的当前值。",
     "定位错误": "跳到最近一次失败的步骤，查看相关参数。",
     "调试设置": "设置独立间隔、重试次数和失败截图。右键步骤可设置断点。",
-    "新增流程": "创建空白流程。编辑后自动保存，可换用不同环境运行。",
-    "全局默认": "设置所有流程共用的操作参数。单独改过的步骤保留自己的设置。",
+    "新建": "创建空白流程，编辑后自动保存。",
+    "设置": "调整当前流程的执行间隔，或设置鼠标和键盘的默认参数。",
     "变量": "保存流程中要重复使用的值。用 {{名称}} 引用。",
-    "添加步骤": "在流程末尾添加操作。右键已有步骤可在前后插入。",
+    "步骤": "在流程末尾添加操作。右键已有步骤可在前后插入。",
     "运行": "从头运行当前流程，环境由流程步骤决定。",
     "单步": "只执行一个步骤，然后暂停。再次点击可执行下一步。",
     "暂停": "暂停等待和后续步骤。正在执行的鼠标动作或网页请求会先完成。",
@@ -154,7 +151,6 @@ class FlowView(QWidget):
         right = QVBoxLayout()
         right.setSpacing(0)
         layout.addLayout(right, 1)
-        self.build_controls(right)
         self.build_editor(right)
         self.build_log(right)
         window.worker.progress.connect(self.progress)
@@ -168,44 +164,42 @@ class FlowView(QWidget):
         left = QVBoxLayout(self.sidebar)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
-        header = bar(left, "listHeader", 56)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("搜索流程")
-        self.search.setClearButtonEnabled(True)
-        self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
-        self.search.textChanged.connect(self.filter_flows)
-        header.addWidget(self.search)
+        header = bar(left, "flowListBar", 52)
+        header.setContentsMargins(7, 0, 7, 0)
+        header.setSpacing(4)
+        self.load_file = button("导入", "file-down", lambda: self.transfer(False))
+        self.save_file = button("导出", "file-up", lambda: self.transfer(True))
+        for control in (button("新建", "plus", lambda: self.edit_flow("新建")), self.load_file, self.save_file):
+            header.addWidget(control, 1)
         self.names = QListWidget()
         self.names.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.names.customContextMenuRequested.connect(self.flow_menu)
         self.names.currentItemChanged.connect(self.select_flow)
-        self.names.itemDoubleClicked.connect(lambda _: self.edit_flow("重命名"))
+        self.names.itemDoubleClicked.connect(lambda _: self.edit_flow("命名"))
         left.addWidget(self.names, 1)
-        footer = bar(left, "flowBottom", 56)
-        footer.addWidget(button("新增流程", "plus", lambda: self.edit_flow("新增"), primary=True))
 
-    def build_controls(self, parent):
-        top = bar(parent, "summary", 56)
-        self.undo = button("撤销", "undo-2", lambda: self.restore_history(True), compact=True)
-        self.redo = button("重做", "redo-2", lambda: self.restore_history(False), compact=True)
-        self.paste = button("粘贴", "clipboard-paste", self.paste_selected, compact=True)
-        self.load_file = button("导入", "file-down", lambda: self.transfer(False))
-        self.save_file = button("导出", "file-up", lambda: self.transfer(True))
-        for control in (self.load_file, self.save_file, self.undo, self.redo, self.paste):
-            top.addWidget(control)
-        top.addStretch()
-        top.addWidget(QLabel("间隔", objectName="muted"))
-        self.interval = duration(0)
-        self.interval.setToolTip("相邻步骤之间等待的秒数。调到 0 可关闭。")
-        self.interval.setFixedWidth(105)
-        self.interval.valueChanged.connect(self.change_interval)
-        top.addWidget(self.interval)
+    def build_controls(self, center):
+        panel = QFrame(objectName="stepTools")
+        center.addWidget(panel)
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setSpacing(6)
         self.run_button = button("运行", "play", lambda: self.start(), primary=True)
         self.single_button = button("单步", "step-forward", self.single)
         self.pause_button = button("暂停", "pause", self.pause)
         self.stop_button = button("停止", "square", self.stop)
-        for control in (self.run_button, self.single_button, self.pause_button, self.stop_button):
-            top.addWidget(control)
+        self.add = button("步骤", "plus", self.add_menu)
+        self.scripts = button("脚本", "code-xml", self.edit_scripts)
+        self.scripts.setToolTip("管理和测试 Python 脚本，返回的内容可供键盘输入。")
+        self.variables = button("变量", "variable", lambda: self.edit_flow("变量"))
+        self.preferences = button("设置", "settings", self.edit_defaults)
+        rows = ((self.run_button, self.single_button, self.pause_button, self.stop_button),
+                (self.add, self.scripts, self.variables, self.preferences))
+        for row, controls in enumerate(rows):
+            for column, control in enumerate(controls):
+                control.setFixedHeight(34)
+                grid.addWidget(control, row, column)
+                grid.setColumnStretch(column, 1)
 
     def build_editor(self, parent):
         body = QHBoxLayout()
@@ -214,21 +208,7 @@ class FlowView(QWidget):
         center = QVBoxLayout()
         center.setSpacing(0)
         body.addLayout(center, 1)
-        head = bar(center, "flowHeader")
-        head.addWidget(QLabel("执行步骤", objectName="fieldLabel"))
-        self.count = QLabel(objectName="count")
-        self.count.setFixedHeight(22)
-        head.addWidget(self.count)
-        head.addStretch()
-        self.variables = button("变量", "variable", lambda: self.edit_flow("变量"))
-        self.preferences = button("全局默认", "settings", self.edit_defaults, compact=True)
-        self.scripts = button("脚本", "code-xml", self.edit_scripts)
-        self.scripts.setToolTip("管理和测试 Python 脚本，返回的内容可供键盘输入。")
-        head.addWidget(self.scripts)
-        head.addWidget(self.preferences)
-        self.add = button("添加步骤", "plus", self.add_menu)
-        head.addWidget(self.variables)
-        head.addWidget(self.add)
+        self.build_controls(center)
         self.tree = StepTree()
         for keys, command in (("Ctrl+C", self.copy_selected), ("Ctrl+V", self.paste_selected),
                               ("Ctrl+Z", lambda: self.restore_history(True)),
@@ -306,7 +286,6 @@ class FlowView(QWidget):
     def load_list(self, select=None):
         with QSignalBlocker(self.names):
             self.names.clear()
-            self.search.clear()
             row = 0
             for key, name in self.store.list().items():
                 item = QListWidgetItem(icon("workflow"), name)
@@ -318,17 +297,6 @@ class FlowView(QWidget):
                 self.names.addItem(item)
             self.names.setCurrentRow(row)
         self.select_flow()
-
-    def filter_flows(self, text):
-        first = None
-        for row in range(self.names.count()):
-            item = self.names.item(row)
-            hidden = text.casefold() not in item.text().casefold()
-            item.setHidden(hidden)
-            if not hidden and first is None:
-                first = item
-        if not self.names.currentItem() or self.names.currentItem().isHidden():
-            self.names.setCurrentItem(first)
 
     def select_flow(self):
         if not self.flush():
@@ -347,8 +315,6 @@ class FlowView(QWidget):
         self.live.clear()
         self.logs.clear()
         self.summary.clear()
-        with QSignalBlocker(self.interval):
-            self.interval.setValue(self.flow.interval if self.flow else 0)
         self.render()
 
     def flow_menu(self, point):
@@ -357,7 +323,7 @@ class FlowView(QWidget):
             return
         self.names.setCurrentItem(item)
         menu = QMenu(self)
-        for label in ("重命名", "复制", "删除"):
+        for label in ("命名", "复制", "删除"):
             menu.addAction(label)
         action = menu.exec(self.names.viewport().mapToGlobal(point))
         menu.deleteLater()
@@ -392,7 +358,7 @@ class FlowView(QWidget):
         else:
             names = set(self.store.list().values())
             name = self.flow.name if self.flow else ""
-            if verb == "新增":
+            if verb == "新建":
                 name = next(f"流程 {n:02d}" for n in range(1, len(names) + 2) if f"流程 {n:02d}" not in names)
             if verb == "复制":
                 name += " 副本"
@@ -427,12 +393,12 @@ class FlowView(QWidget):
                     break
                 continue
             name = edit.text().strip()
-            if not name or (name in names and not (verb == "重命名" and name == self.flow.name)):
+            if not name or (name in names and not (verb == "命名" and name == self.flow.name)):
                 QMessageBox.warning(dialog, "流程名称", "名称为空或已存在")
                 continue
-            flow = Flow(name) if verb == "新增" else replace(self.flow, name=name)
+            flow = Flow(name) if verb == "新建" else replace(self.flow, name=name)
             try:
-                key = self.store.save(flow, self.key if verb == "重命名" else None)
+                key = self.store.save(flow, self.key if verb == "命名" else None)
             except DatabaseError as error:
                 QMessageBox.warning(self, "保存失败", str(error))
                 continue
@@ -440,10 +406,26 @@ class FlowView(QWidget):
             break
         dialog.deleteLater()
 
-    def change_interval(self, value):
-        self.flow.interval = value
-        self.save_timer.start()
-        self.history_buttons()
+    def edit_interval(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("执行间隔")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(TitleBar(dialog, "clock"))
+        fields = QFormLayout()
+        fields.setContentsMargins(16, 12, 16, 16)
+        interval = duration(0)
+        interval.setValue(self.flow.interval)
+        interval.setToolTip("当前流程相邻步骤之间的等待时间，设为 0 可关闭。")
+        fields.addRow("执行间隔", interval)
+        fields.addRow(button("保存", "clock", dialog.accept, primary=True))
+        layout.addLayout(fields)
+        dialog.setFixedSize(300, dialog.sizeHint().height())
+        if dialog.exec() and interval.value() != self.flow.interval:
+            self.flow.interval = interval.value()
+            self.commit()
+            self.show_parameters()
+        dialog.deleteLater()
 
     def flush(self):
         if not self.save_timer.isActive() and not self.save_failed:
@@ -458,17 +440,12 @@ class FlowView(QWidget):
                 self.past.append(self.snapshot)
                 self.future.clear()
                 self.snapshot = deepcopy(self.flow)
-            self.history_buttons()
             self.save_failed = False
             return True
         except DatabaseError as error:
             self.save_failed = True
             QMessageBox.warning(self, "保存失败", str(error))
             return False
-
-    def history_buttons(self):
-        self.undo.setEnabled(not self.phase and bool(self.past or self.save_timer.isActive()))
-        self.redo.setEnabled(not self.phase and bool(self.future) and not self.save_timer.isActive())
 
     def restore_history(self, undo):
         if self.phase or not self.flush():
@@ -485,8 +462,6 @@ class FlowView(QWidget):
         target.append(self.snapshot)
         self.snapshot = source.pop()
         self.flow = deepcopy(self.snapshot)
-        with QSignalBlocker(self.interval):
-            self.interval.setValue(self.flow.interval)
         self.render(current.id if current else None)
 
     def transfer(self, exporting):
@@ -530,7 +505,6 @@ class FlowView(QWidget):
         if roots:
             self.copied = deepcopy(roots)
             self.summary.setText(f"已复制 {len(roots)} 项")
-            self.paste.setEnabled(True)
 
     def paste_selected(self):
         if self.phase or not self.flow or not self.copied:
@@ -575,7 +549,7 @@ class FlowView(QWidget):
                     item.setData(0, KEY, step.id)
                     item.setCheckState(0, Qt.CheckState.Checked if step.enabled else Qt.CheckState.Unchecked)
                     item.setIcon(0, icon(NODES[step.kind].icon))
-                    item.setSizeHint(0, QSize(0, 43))
+                    item.setSizeHint(0, QSize(0, 50))
                     item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
                     populate(item, step.children)
 
@@ -588,7 +562,6 @@ class FlowView(QWidget):
         self.refresh_controls()
 
     def renumber(self):
-        self.count.setText(str(len(self.steps)))
         if not self.flow:
             return
         with QSignalBlocker(self.tree):
@@ -596,10 +569,13 @@ class FlowView(QWidget):
                 item = self.items[step.id]
                 prefix = ""
                 if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
-                    prefix = "不成立 · " if step.otherwise else "成立 · "
+                    prefix = "否 · " if step.otherwise else "是 · "
                 if step.breakpoint:
                     prefix = "● " + prefix
-                item.setText(0, f"{index:02d}    {prefix}{step.name or NODES[step.kind].title}")
+                name = step.name or NODES[step.kind].title
+                if step.kind == "if":
+                    name += " · " + step.inputs["test"]
+                item.setText(0, f"{index:02d}    {prefix}{name}")
                 item.setToolTip(0, step.note or NODES[step.kind].title)
                 item.setForeground(0, QBrush(QColor("#263444" if active else "#929dab")))
                 self.set_status(item, "等待中" if active else "跳过")
@@ -695,9 +671,22 @@ class FlowView(QWidget):
         menu.exec(self.add.mapToGlobal(self.add.rect().bottomLeft()))
         menu.deleteLater()
 
+    def history_menu(self, menu):
+        menu.addSeparator()
+        pending = self.save_timer.isActive()
+        menu.addAction("撤销", lambda: self.restore_history(True)).setEnabled(bool(self.past) or pending)
+        menu.addAction("重做", lambda: self.restore_history(False)).setEnabled(bool(self.future) and not pending)
+
     def step_menu(self, point):
         item = self.tree.itemAt(point)
-        if not item or self.phase:
+        if self.phase or not self.flow:
+            return
+        if not item:
+            menu = QMenu(self)
+            menu.addAction("粘贴", self.paste_selected).setEnabled(bool(self.copied))
+            self.history_menu(menu)
+            menu.exec(self.tree.viewport().mapToGlobal(point))
+            menu.deleteLater()
             return
         if item.isSelected():
             self.tree.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
@@ -710,8 +699,8 @@ class FlowView(QWidget):
         start.triggered.connect(lambda: self.start(step.id))
         menu.addSeparator()
         if step.kind == "if":
-            self.node_actions(menu.addMenu("条件成立"), "child")
-            self.node_actions(menu.addMenu("条件不成立"), "else")
+            self.node_actions(menu.addMenu("是"), "child")
+            self.node_actions(menu.addMenu("否"), "else")
         elif step.kind != "control":
             self.node_actions(menu.addMenu("添加子步骤"), "child")
         if item.parent() and self.steps[item.parent().data(0, KEY)].kind == "if":
@@ -719,7 +708,7 @@ class FlowView(QWidget):
                 step.otherwise = not step.otherwise
                 self.renumber()
                 self.commit()
-            menu.addAction("改为成立" if step.otherwise else "改为不成立", switch_branch)
+            menu.addAction("改为是" if step.otherwise else "改为否", switch_branch)
         for label, pos in (("向前插入", "before"), ("向后插入", "after")):
             self.node_actions(menu.addMenu(label), pos)
         menu.addAction("移除断点" if step.breakpoint else "设置断点", self.toggle_breakpoint)
@@ -729,6 +718,7 @@ class FlowView(QWidget):
         menu.addAction("禁用" if step.enabled else "启用",
                        lambda: item.setCheckState(0, Qt.CheckState.Unchecked if step.enabled else Qt.CheckState.Checked))
         menu.addAction("删除", self.delete_step)
+        self.history_menu(menu)
         menu.exec(self.tree.viewport().mapToGlobal(point))
         menu.deleteLater()
 
@@ -815,7 +805,6 @@ class FlowView(QWidget):
             validate()
             self.renumber()
             self.save_timer.start()
-            self.history_buttons()
 
         for field in (self.name_edit, output, note):
             field.textChanged.connect(changed)
@@ -886,6 +875,16 @@ class FlowView(QWidget):
                 visible = key in active and (key not in defaults or expanded or key == "source")
                 for row in group:
                     form.setRowVisible(row, visible)
+            if kind == "if":
+                test = data["test"]
+                label = "比较值" if test == "变量比较" else "匹配内容"
+                form.labelForField(editors["right"]).setText(label)
+                editors["test"].setToolTip({
+                    "上一步成功": "判断上一个实际执行的步骤。要处理失败，请先把上一步的“失败时”设为“跳过并继续”。",
+                    "元素存在": "页面中有这个元素就算存在，包括隐藏的元素。",
+                    "元素可点击": "检查当前视窗中是否只有一个目标，且中心没有被遮挡。不会实际点击。",
+                    "页面包含文字": "查找网页正文中的文字，不识别图片。",
+                }.get(test, "只判断当前状态，不等待。"))
             if self.preview and not global_edit:
                 self.preview.setVisible("selector" in active or "track" in active)
             if not global_edit and defaults:
@@ -938,7 +937,10 @@ class FlowView(QWidget):
                 edit.currentIndexChanged.connect(lambda _, field=edit: update("script", field.currentData()))
             elif spec.choices:
                 edit = combo()
-                edit.addItems(spec.choices)
+                choices = spec.choices
+                if key == "test" and value != "元素不存在":
+                    choices = [option for option in choices if option != "元素不存在"]
+                edit.addItems(choices)
                 edit.setCurrentText(value)
                 edit.currentTextChanged.connect(lambda text, k=key: update(k, text))
             elif key in ("track", "text"):
@@ -1033,14 +1035,19 @@ class FlowView(QWidget):
             self.refresh_controls()
 
     def edit_defaults(self):
-        dialog = QDialog(self)
         menu = QMenu(self)
+        interval = menu.addAction("执行间隔")
+        interval.setEnabled(self.flow is not None)
+        menu.addSeparator()
         choices = {menu.addAction(NODES[k].title): k for k in DEFAULTS}
         action = menu.exec(self.preferences.mapToGlobal(self.preferences.rect().bottomLeft()))
         menu.deleteLater()
         if action is None:
-            dialog.deleteLater()
             return
+        if action == interval:
+            self.edit_interval()
+            return
+        dialog = QDialog(self)
         kind = choices[action]
         dialog.setWindowTitle(NODES[kind].title + "默认设置")
         layout = QVBoxLayout(dialog)
@@ -1140,8 +1147,6 @@ class FlowView(QWidget):
         show_step = busy and self.phase != "已暂停" and self.pick_field is None
         self.running_step.setVisible(show_step)
         self.params.setVisible(not show_step)
-        self.history_buttons()
-        self.paste.setEnabled(not busy and bool(self.flow and self.copied))
         self.load_file.setEnabled(not busy)
         self.save_file.setEnabled(not busy and bool(self.flow))
         self.sidebar.setEnabled(not busy)
@@ -1151,7 +1156,7 @@ class FlowView(QWidget):
             self.preview.setText("关闭环境" if env and self.main.state(env) == "running" else "打开环境")
             self.preview.setToolTip(HELP[self.preview.text()] if env else "请先在环境页添加用于拾取的环境。")
             self.preview.setEnabled(bool(env and ((idle and available) or self.main.state(env) == "running")))
-        for widget in (self.interval, self.add, self.variables, self.inspector):
+        for widget in (self.add, self.variables, self.inspector):
             widget.setEnabled(bool(self.flow) and not busy)
         self.tree.setDragEnabled(not busy)
         self.tree.setAcceptDrops(not busy)

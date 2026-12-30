@@ -1,7 +1,36 @@
 import asyncio
 
+import pytest
+
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Step
+
+
+def test_previous_success():
+    first = Step.new("if")
+    first.inputs["test"] = "上一步成功"
+    first.output = "首次"
+    second = first.duplicate()
+    second.output = "判断后"
+    failed = Step.new("if")
+    failed.inputs.update(test="变量比较", left="文字", op="大于", right="2")
+    failed.on_error = "continue"
+    last = first.duplicate()
+    last.output = "失败后"
+    run = FlowRun(Flow("判断", [first, second, failed, last]), lambda _: None)
+    assert asyncio.run(run.execute(None)) == "部分失败"
+    assert run.variables == {"首次": False, "判断后": True, "失败后": False}
+
+
+@pytest.mark.parametrize("test", ["页面包含文字", "元素包含文字", "网址包含内容"])
+def test_contains_requires_text(test):
+    branch = Step.new("if")
+    branch.inputs.update(test=test, selector="button", right="{{关键词}}")
+    with pytest.raises(ValueError, match="请填写匹配内容"):
+        branch.parameters({"关键词": ""})
+    params = branch.parameters({"关键词": "下一页"})
+    assert params["right"] == "下一页"
+    assert ("selector" in params) == (test == "元素包含文字")
 
 
 def test_nested(monkeypatch, tmp_path):

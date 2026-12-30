@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit, QPushButton
 
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, FlowStore, NODES, Node, Parameter, Step
@@ -120,9 +120,18 @@ def test_editor(qtbot, tmp_path):
         window.show()
         window.title_bar.tabs[1].click()
         assert view.isVisible() and not view.run_button.isEnabled()
-        edit("新增", "抓取")
+        assert not view.sidebar.findChildren(QLineEdit)
+        files = sorted(view.sidebar.findChildren(QPushButton), key=lambda b: b.x())
+        assert [b.text() for b in files] == ["新建", "导入", "导出"]
+        grid = view.add.parentWidget().layout()
+        for row, labels in enumerate((["运行", "单步", "暂停", "停止"], ["步骤", "脚本", "变量", "设置"])):
+            controls = [grid.itemAtPosition(row, col).widget() for col in range(4)]
+            assert [b.text() for b in controls] == labels
+            assert max(b.width() for b in controls) - min(b.width() for b in controls) <= 1
+        assert not view.save_file.isEnabled()
+        edit("新建", "抓取")
         key = view.key
-        edit("重命名", "浏览")
+        edit("命名", "浏览")
         edit("变量", "域名=example.org")
         view.add_step("open")
         view.params.findChild(QLineEdit, "input_url").setText("无效")
@@ -130,7 +139,13 @@ def test_editor(qtbot, tmp_path):
         assert "网址" in view.logs.toPlainText() and not view.phase
         view.params.findChild(QLineEdit, "input_url").setText("https://{{域名}}")
         view.name_edit.setText("首页")
-        view.interval.setValue(200)
+        def change_interval():
+            dialog = QApplication.activeModalWidget()
+            dialog.findChild(QDoubleSpinBox).setValue(200)
+            dialog.accept()
+
+        QTimer.singleShot(0, change_interval)
+        view.edit_interval()
         qtbot.waitUntil(lambda: view.store.load(key).interval == 200)
         view.add_step("wait", "before")
         view.params.findChild(QLineEdit, "input_duration").setText("50")
@@ -147,12 +162,24 @@ def test_editor(qtbot, tmp_path):
         edit("复制", "另一个流程")
         assert view.flow.variables == {"域名": "example.org"}
         view.name_edit.setText("新首页")
-        view.search.setText("浏览")
+        view.names.setCurrentRow(0)
         assert view.key == key and view.current_step().name == "首页"
         assert not view.current_step().enabled
-        view.search.clear()
         view.names.setCurrentRow(1)
         assert view.current_step().name == "新首页"
+        assert tree.visualItemRect(tree.topLevelItem(0)).height() >= 50
+        view.add_step("if")
+        panel = view.params.widget()
+        test = panel.findChild(QComboBox, "input_test")
+        assert test.count() == 8
+        match = panel.findChild(QLineEdit, "input_right")
+        target = panel.findChild(QLineEdit, "input_selector")
+        test.setCurrentText("元素包含文字")
+        assert not match.isHidden() and not target.isHidden()
+        test.setCurrentText("页面包含文字")
+        assert not match.isHidden() and target.isHidden()
+        test.setCurrentText("上一步成功")
+        assert match.isHidden() and target.isHidden()
     finally:
         window.close()
         assert window.worker.wait(5000)

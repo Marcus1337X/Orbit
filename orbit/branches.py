@@ -2,21 +2,57 @@ import json
 import operator
 from decimal import Decimal, InvalidOperation
 
+from .mouse import HIT_TEST
+
 
 MAX_ITERATIONS = 10000
-TESTS = ("元素存在", "元素不存在", "变量比较")
+TEST_FIELDS = {
+    "元素存在": ("selector",),
+    "元素可见": ("selector",),
+    "元素可点击": ("selector",),
+    "页面包含文字": ("right",),
+    "元素包含文字": ("selector", "right"),
+    "网址包含内容": ("right",),
+    "变量比较": ("left", "op", "right"),
+    "上一步成功": (),
+    "元素不存在": ("selector",),
+}
+TESTS = tuple(TEST_FIELDS)
 COMPARE = {"等于": operator.eq, "不等于": operator.ne, "大于": operator.gt, "小于": operator.lt,
            "大于等于": operator.ge, "小于等于": operator.le, "包含": operator.contains}
 
 
 def branch_fields(values):
-    return {"test", "left", "op", "right"} if values["test"] == "变量比较" else {"test", "selector"}
+    return {"test", *TEST_FIELDS.get(values["test"], ())}
 
 
 async def condition(run, test, **values):
+    if test == "上一步成功":
+        return run.previous_success is True
     if test != "变量比较":
-        exists = await run.page.locator(values["selector"]).count() > 0
-        return exists if test == "元素存在" else not exists
+        if run.page is None:
+            raise ValueError("请先添加启动环境步骤")
+        if test == "网址包含内容":
+            return values["right"] in run.page.url
+        if test == "页面包含文字":
+            return await run.page.evaluate(
+                "text => !!document.body?.checkVisibility() && document.body.innerText.includes(text)",
+                values["right"],
+            )
+        target = run.page.locator(values["selector"])
+        if test in ("元素存在", "元素不存在"):
+            exists = await target.count() > 0
+            return exists if test == "元素存在" else not exists
+        if test == "元素可点击":
+            # 复用鼠标操作的命中检查，不移动鼠标、不滚动页面。
+            return await target.evaluate_all(f"els => els.length === 1 && !!({HIT_TEST})(els[0])")
+        return await target.evaluate_all("""(els, text) => els.some(el => {
+            const box = el.getBoundingClientRect();
+            return box.width > 0 && box.height > 0 &&
+                el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+                (text == null || (el.innerText ?? el.textContent).includes(text));
+        })""", values.get("right"))
+
     a, b, op = values["left"], values["right"], values["op"]
     if op not in ("等于", "不等于", "包含"):
         try:

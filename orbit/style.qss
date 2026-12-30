@@ -76,7 +76,7 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QWidget#flowView, QWidget#paramBody, QTreeWidget, QScrollArea { background: white; }
 QFrame#inspector { background: #ffffff; border-left: 1px solid #e2e5e9; }
-QFrame#flowHeader { background: #fafbfc; border-bottom: 1px solid #e2e5e9; }
+QFrame#flowListBar, QFrame#stepTools, QFrame#flowHeader { background: #fafbfc; border-bottom: 1px solid #e2e5e9; }
 QWidget#flowView QLineEdit, QWidget#flowView QComboBox, QDoubleSpinBox {
     color: #334155; background: white; border: 1px solid #dde2e8;
     padding: 2px 7px; min-height: 28px; font-size: 14px; border-radius: 6px;
@@ -91,10 +91,12 @@ QPushButton#flowButton[primary="true"]:hover { background: #334155; }
 QPushButton#flowButton:disabled { color: #8994a3; background: #e8ecf0; }
 QPushButton#tool { padding: 0; border: none; background: transparent; min-height: 0; border-radius: 5px; }
 QPushButton#tool:hover { background: #e2e8f0; }
+QFrame#flowListBar QPushButton#flowButton { padding: 2px 1px; font-size: 13px; }
 QTreeWidget { border: none; outline: none; font-size: 14px; }
-QTreeWidget::item { border-bottom: 1px solid #eef0f3; padding: 0 4px; }
+QTreeWidget::item { margin: 3px 0; padding: 0 6px; border: none; }
 QTreeWidget::item:hover { background: #f3f5f8; }
 QTreeWidget::item:selected { background: #e4edf5; color: #233a52; }
 QWidget#flowView QListWidget::item { padding: 0 12px; }
+QWidget#flowView QListWidget::item:selected { color: #233a52; }
 QPlainTextEdit { background: #fafbfc; border: 1px solid #e2e5e9; padding: 6px; font-size: 14px; }
 QPlainTextEdit#runLog { background: #fbfcfd; border: none; padding: 4px 12px; font-size: 13px; color: #475569; }

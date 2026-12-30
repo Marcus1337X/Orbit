@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QPoint
 from PySide6.QtWidgets import QApplication
 
 from orbit.environments import EnvironmentStore
@@ -23,6 +23,8 @@ def test_branch_groups(qtbot, tmp_path):
         tree = view.tree
         root = view.items[branch.id]
         assert [root.child(i).text(0) for i in range(2)] == ["是", "否"]
+        left, right = (tree.visualItemRect(root.child(i)) for i in range(2))
+        assert left.top() == right.top() and left.right() < right.left()
 
         def add_wait():
             menu = QApplication.activePopupWidget()
@@ -43,12 +45,56 @@ def test_branch_groups(qtbot, tmp_path):
         assert [s.otherwise for s in db.load(key).steps[0].children] == [False, False]
         tree.setCurrentItem(view.items[branch.id])
         view.add_step("wait", "else", {"duration": "0.1"})
+        root = view.items[branch.id]
+        left, right = (tree.visualItemRect(root.child(i).child(0)) for i in range(2))
+        assert left.top() == right.top() and left.right() < right.left()
+        qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=right.center())
+        assert view.current_step().otherwise
+        rect = tree.visualItemRect(root)
+        for enabled in (False, True):
+            qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
+                             pos=QPoint(rect.left() + 33, rect.center().y()))
+            assert view.steps[branch.id].enabled is enabled
+        for expanded in (False, True):
+            qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton,
+                             pos=QPoint(rect.left() + 12, rect.center().y()))
+            assert root.isExpanded() is expanded
+            assert tree.visualItemRect(root.child(1)).isEmpty() != expanded
         view.start()
         qtbot.waitUntil(lambda: not view.phase)
         root = view.items[branch.id]
         assert root.child(1).text(0) == "否 · 已进入"
         assert root.child(0).child(0).text(1) == "跳过"
         assert root.child(1).child(0).text(1) == "成功"
+    finally:
+        window.close()
+        assert window.worker.wait(5000)
+
+
+def test_nested_branch_geometry(qtbot, tmp_path):
+    store = EnvironmentStore(tmp_path)
+    root = Step.new("if")
+    nested = Step.new("if")
+    nested.children = [Step.new("wait") for _ in range(12)]
+    root.children = [nested, Step.new("wait")]
+    root.children[-1].otherwise = True
+    after = Step.new("mouse")
+    FlowStore(store).save(Flow("嵌套判断", [root, after]))
+    window = MainWindow(tmp_path / "unused", store)
+    try:
+        window.show()
+        window.title_bar.tabs[1].click()
+        view = window.flows
+        tree = view.tree
+        inner = view.items[nested.id]
+        right = view.items[root.children[-1].id]
+        assert tree.visualItemRect(inner.child(1)).right() < tree.visualItemRect(right).left()
+        assert tree.visualItemRect(view.items[nested.children[-1].id]).bottom() < tree.visualItemRect(view.items[after.id]).top()
+        for item in (right, view.items[nested.children[-1].id], inner):
+            tree.scrollToItem(item)
+            point = tree.visualItemRect(item).center()
+            assert tree.viewport().rect().contains(point)
+            assert tree.itemAt(point) is item
     finally:
         window.close()
         assert window.worker.wait(5000)

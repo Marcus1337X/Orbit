@@ -142,6 +142,36 @@ async def screen_lines(page):
     return result.txts or ()
 
 
+async def picked_text(page, point):
+    """按实际点击位置识别当前画面最近的一行文字。"""
+    view = await page.evaluate("[innerWidth, innerHeight]")
+    session = await page.context.new_cdp_session(page)
+    try:
+        data = await _capture(session)
+    finally:
+        await session.detach()
+    image, result = await asyncio.to_thread(_scan, data)
+    sx, sy = image.shape[1] / view[0], image.shape[0] / view[1]
+    x, y = point[0] * sx, point[1] * sy
+    matches = []
+    for index, (line, words) in enumerate(zip(result.txts or (), result.word_results or ())):
+        boxes = [point for _, score, box in words if score >= 0.5 and box is not None for point in box]
+        if not boxes:
+            continue
+        left, right = min(p[0] for p in boxes), max(p[0] for p in boxes)
+        top, bottom = min(p[1] for p in boxes), max(p[1] for p in boxes)
+        dx, dy = max(left - x, 0, x - right), max(top - y, 0, y - bottom)
+        matches.append((dx * dx + dy * dy, index, line))
+    if not matches:
+        raise VisualMatchError("当前画面没有识别到文字")
+    matches.sort()
+    if matches[0][0] > (24 * max(sx, sy)) ** 2:
+        raise VisualMatchError("点击位置附近没有识别到文字")
+    if len(matches) > 1 and matches[0][0] == matches[1][0]:
+        raise VisualMatchError("点击位置对应多行文字，请靠近目标文字")
+    return " ".join(matches[0][2].split())
+
+
 async def screen_count(page, text):
     return len(_matches(await screen_lines(page), text))
 

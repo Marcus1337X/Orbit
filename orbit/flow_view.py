@@ -5,13 +5,13 @@ from secrets import randbelow
 from dataclasses import replace
 from sqlite3 import Error as DatabaseError
 
-from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize, QItemSelectionModel
-from PySide6.QtGui import QColor, QBrush, QValidator
+from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize, QItemSelectionModel, QRect, QModelIndex, QPoint
+from PySide6.QtGui import QColor, QBrush, QValidator, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QLayout, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QDoubleSpinBox,
-    QButtonGroup, QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QButtonGroup, QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QStyleOptionViewItem, QStyle,
 )
 
 from .environments import Environment, PREVIEW_ID
@@ -147,6 +147,8 @@ class StepTree(QTreeWidget):
 
     def __init__(self, commands):
         super().__init__()
+        self.rows = {}
+        self.drop_rect = QRect()
         self.commands = commands
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setColumnCount(2)
@@ -160,24 +162,136 @@ class StepTree(QTreeWidget):
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDragDropOverwriteMode(False)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.itemExpanded.connect(self.updateGeometries)
+        self.itemCollapsed.connect(self.updateGeometries)
 
-    def drawRow(self, painter, option, index):
-        branch = index.data(BRANCH)
-        rect = option.rect.adjusted(self.visualRect(index).left() - 4, 5, -10, -5)
-        selected = self.selectionModel().isSelected(index)
-        if branch is None:
-            color = "#edf4ff" if selected else "#ffffff"
-            border = "#5084ff" if selected else "#dce2ec"
-        else:
-            color = "#e6eaf1" if branch else "#e4eeff"
-            border = color
-        painter.save()
-        painter.setRenderHint(painter.RenderHint.Antialiasing)
-        painter.setPen(QColor(border))
-        painter.setBrush(QColor(color))
-        painter.drawRoundedRect(rect, 7, 7)
-        painter.restore()
-        super().drawRow(painter, option, index)
+    def updateGeometries(self):
+        # 每个分支单独排版，后续步骤从较长一列的底部继续。
+        root = self.invisibleRootItem()
+        widths = {}
+
+        def indent(item):
+            return 16 if item is not root and item.data(0, BRANCH) is None else 0
+
+        def measure(item):
+            children = [item.child(i) for i in range(item.childCount())] if item is root or item.isExpanded() else []
+            split = children and children[0].data(0, BRANCH) is not None
+            sizes = [measure(child) for child in children]
+            if split:
+                widths[item] = sum(sizes) + 12
+            else:
+                widths[item] = max(sizes) + indent(item) if sizes else 190
+            return widths[item]
+
+        def place(item, x, y, width):
+            if item is not root:
+                height = item.sizeHint(0).height()
+                self.rows[item] = QRect(x, y, width, height)
+                y += height
+                if not item.isExpanded():
+                    return y
+            if item.childCount() == 2 and item.child(0).data(0, BRANCH) is not None:
+                left, right = item.child(0), item.child(1)
+                half = max(widths[left], min((width - 12) // 2, width - 12 - widths[right]))
+                return max(place(left, x, y, half), place(right, x + half + 12, y, width - half - 12)) + 8
+            offset = indent(item)
+            for i in range(item.childCount()):
+                y = place(item.child(i), x + offset, y, width - offset)
+            return y
+
+        self.rows.clear()
+        width = max(measure(root) + 16, self.viewport().width())
+        height = place(root, 8, 0, width - 16)
+        for bar, extent, page in ((self.horizontalScrollBar(), width, self.viewport().width()),
+                                  (self.verticalScrollBar(), height, self.viewport().height())):
+            bar.setPageStep(page)
+            bar.setSingleStep(24)
+            bar.setRange(0, max(0, extent - page))
+        self.viewport().update()
+
+    def scrollContentsBy(self, dx, dy):
+        self.viewport().update()
+
+    def visualItemRect(self, item):
+        return self.rows.get(item, QRect()).translated(-self.horizontalScrollBar().value(),
+                                                      -self.verticalScrollBar().value())
+
+    def visualRect(self, index):
+        item = self.itemFromIndex(index)
+        rect = self.visualItemRect(item)
+        if item and item.childCount() and item.data(0, BRANCH) is None:
+            rect.adjust(18, 0, 0, 0)
+        return rect
+
+    def indexAt(self, point):
+        pos = point + QPoint(self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+        for item, rect in self.rows.items():
+            if rect.contains(pos):
+                return self.indexFromItem(item)
+        return QModelIndex()
+
+    def scrollToItem(self, item, hint=QAbstractItemView.ScrollHint.EnsureVisible):
+        self.scrollTo(self.indexFromItem(item), hint)
+
+    def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):
+        rect = self.visualRect(index)
+        if rect.isEmpty():
+            return
+        for bar, start, end in ((self.verticalScrollBar(), rect.top(), rect.bottom()),
+                                (self.horizontalScrollBar(), rect.left(), rect.right())):
+            if end - start < bar.pageStep():
+                bar.setValue(bar.value() + min(0, start) + max(0, end + 1 - bar.pageStep()))
+
+    def paintEvent(self, event):
+        painter = QPainter(self.viewport())
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        normal = option.state
+        for item in self.rows:
+            rect = self.visualItemRect(item)
+            if not event.rect().intersects(rect):
+                continue
+            branch = item.data(0, BRANCH)
+            selected = item.isSelected()
+            if branch is None:
+                color = "#edf4ff" if selected else "#ffffff"
+                border = "#5084ff" if selected else "#dce2ec"
+            else:
+                color = "#e6eaf1" if branch else "#e4eeff"
+                border = color
+            painter.setPen(QColor(border))
+            painter.setBrush(QColor(color))
+            painter.drawRoundedRect(rect.adjusted(0, 5, -1, -5), 7, 7)
+            if branch is None and item.childCount():
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor("#475569"))
+                center = QPoint(rect.left() + 12, rect.center().y())
+                triangle = ((-4, -2), (4, -2), (0, 3)) if item.isExpanded() else ((-2, -4), (-2, 4), (3, 0))
+                painter.drawPolygon([center + QPoint(x, y) for x, y in triangle])
+                rect.adjust(18, 0, 0, 0)
+            status = 68 if branch is not None or rect.width() > 235 else 60
+            for col, cell in enumerate((rect.adjusted(0, 0, -status, 0), rect.adjusted(rect.width() - status, 0, 0, 0))):
+                option.rect = cell
+                option.state = normal | QStyle.StateFlag.State_Selected if selected else normal
+                index = self.indexFromItem(item, col)
+                self.itemDelegateForIndex(index).paint(painter, option, index)
+        if not self.drop_rect.isEmpty():
+            painter.setPen(QColor("#5084ff"))
+            painter.setBrush(QColor(80, 132, 255, 36))
+            painter.drawRoundedRect(self.drop_rect, 6, 6)
+        painter.end()
+
+    def mousePressEvent(self, event):
+        point = event.position().toPoint()
+        item = self.itemAt(point)
+        if item and item.childCount() and item.data(0, BRANCH) is None and event.button() == Qt.MouseButton.LeftButton:
+            if point.x() < self.visualItemRect(item).left() + 20:
+                item.setExpanded(not item.isExpanded())
+                return
+        QAbstractItemView.mousePressEvent(self, event)
 
     def keyPressEvent(self, event):
         if event.modifiers() == Qt.KeyboardModifier.ControlModifier and event.key() in self.commands:
@@ -186,7 +300,30 @@ class StepTree(QTreeWidget):
             return
         super().keyPressEvent(event)
 
+    def dragMoveEvent(self, event):
+        super().dragMoveEvent(event)
+        self.drop_rect = QRect()
+        target = self.itemAt(event.position().toPoint())
+        if target and event.isAccepted():
+            position = self.dropIndicatorPosition()
+            rect = self.visualItemRect(target)
+            if position == self.DropIndicatorPosition.OnItem:
+                self.drop_rect = rect.adjusted(0, 5, -1, -5)
+            elif target.data(0, BRANCH) is not None:
+                event.ignore()
+            else:
+                top = position == self.DropIndicatorPosition.AboveItem
+                self.drop_rect = QRect(rect.left(), rect.top() if top else rect.bottom(), rect.width(), 2)
+        self.viewport().update()
+
+    def dragLeaveEvent(self, event):
+        self.drop_rect = QRect()
+        super().dragLeaveEvent(event)
+        self.viewport().update()
+
     def dropEvent(self, event):
+        self.drop_rect = QRect()
+        self.viewport().update()
         with QSignalBlocker(self):
             super().dropEvent(event)
         if event.isAccepted():
@@ -722,6 +859,7 @@ class FlowView(QWidget):
             self.tree.expandAll()
             for key in folded & self.items.keys():
                 self.items[key].setExpanded(False)
+            self.tree.updateGeometries()
             chosen = self.items.get(selected) or self.tree.topLevelItem(0)
             self.tree.setCurrentItem(chosen)
             if chosen:
@@ -1387,6 +1525,8 @@ class FlowView(QWidget):
         self.stop_button.setToolTip("取消本次拾取或验证，保留原有设置。")
         if field.objectName().startswith("input_visual"):
             action = "文字" + action
+        elif action == "验证" and self.current_step().kind in ("wait", "data", "if"):
+            action = "定位验证"
         self.main.worker.request_picker(env.id, action, rule)
 
     def picked(self, value, status):

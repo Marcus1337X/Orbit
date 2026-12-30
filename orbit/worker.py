@@ -97,17 +97,16 @@ class BrowserWorker(QThread):
             from .visual import screen_count
             if action == "文字拾取":
                 rule = await inspect_element(page, text=True)
-                if not rule:
-                    return "", "已取消"
+                return (rule, "已拾取") if rule else ("", "已取消")
             count = await screen_count(page, rule)
             if not count:
                 return "", "当前画面未识别到该文字"
-            return rule if action == "文字拾取" else "", f"识别到 {count} 处"
+            return "", f"识别到 {count} 处"
         if action == "拾取":
             rule = await inspect_element(page)
             if not rule:
                 return "", "已取消"
-        await verify_element(page, rule)
+        await verify_element(page, rule, actionable=action == "验证")
         return rule if action == "拾取" else "", "已拾取" if action == "拾取" else "验证通过"
 
     def start_flow(self, flow, start=None, single=False):

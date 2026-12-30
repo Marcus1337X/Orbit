@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from conftest import exercise_page
 from orbit.browser import Browsers
 from orbit.environments import EnvironmentStore
 from orbit.flows import Flow, FlowRun, Step
@@ -12,7 +13,7 @@ from orbit.mouse import AFTER_CLICK, initial_pointer
 @pytest.mark.parametrize("headless", [True, False])
 def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
     async def exercise(page):
-        await page.set_content("""<style>button {width:100px;height:50px}</style>
+        await page.set_content("""<style>button {width:100px;height:50px;font:24px Arial}</style>
             <button id="source">Start</button><button id="end">End</button>
             <script>window.events=[];for (const name of ['mousedown','mouseup','dblclick','click','contextmenu','wheel'])
               document.addEventListener(name, e => {
@@ -24,21 +25,29 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
         async def events():
             return await page.evaluate("window.events", isolated_context=False)
 
-        async def pick(cancel=False, text=False):
+        async def pick(cancel=False, text=False, x=40, y=25):
             ready = asyncio.Event()
             task = asyncio.create_task(inspect_element(page, ready, text=text))
             await asyncio.wait_for(ready.wait(), 5)
-            await page.mouse.move(40, 25)
+            await page.mouse.move(x, y)
             if cancel:
                 await page.keyboard.press("Escape")
             else:
-                await page.mouse.click(40, 25)
-            return await asyncio.wait_for(task, 5)
+                await page.mouse.click(x, y)
+            return await asyncio.wait_for(task, 15)
 
         assert await pick(True) == ""
         assert await pick(text=True) == "Start"
         rule = await pick()
         assert rule == "#source"
+        for _ in range(2):
+            await verify_element(page, rule, actionable=False)
+            assert await pick() == rule
+        await page.locator(rule).evaluate("el => el.disabled = true")
+        await verify_element(page, rule, actionable=False)
+        with pytest.raises(ValueError, match="不可操作"):
+            await verify_element(page, rule)
+        await page.locator(rule).evaluate("el => el.disabled = false")
         assert not await events()
         await verify_element(page, rule)
         run = FlowRun(Flow("初始位置"), lambda _: None)
@@ -147,3 +156,45 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
             await browsers.close()
 
     asyncio.run(run())
+
+
+def test_visual_text_picker(kernel, tmp_path):
+    async def exercise(page):
+        await page.set_viewport_size({"width": 960, "height": 640})
+        await page.set_content("""
+            <style>body {font:32px Arial} p {width:max-content;margin:18px 0}</style>
+            <p id="first">First visible line</p><p id="second">Second visible line</p>
+            <img id="poster" width="360" height="100" alt=""
+              src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='100'%3E%3Crect width='100%25' height='100%25' fill='white'/%3E%3Ctext x='24' y='66' font-size='40' font-family='Arial' fill='black'%3EImage label%3C/text%3E%3C/svg%3E">
+            <canvas id="canvas" width="420" height="100" style="display:block;margin-top:24px"></canvas>
+            <script>
+              const canvas = document.querySelector('#canvas'), ctx = canvas.getContext('2d');
+              ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.fillStyle = 'black'; ctx.font = '40px Arial'; ctx.fillText('Canvas label', 24, 66);
+              window.events = [];
+              document.addEventListener('click', () => events.push('page click'));
+            </script>
+        """)
+
+        async def pick(point=None, cancel=False):
+            ready = asyncio.Event()
+            task = asyncio.create_task(inspect_element(page, ready, text=True))
+            await asyncio.wait_for(ready.wait(), 5)
+            if cancel:
+                await page.keyboard.press("Escape")
+            else:
+                await page.mouse.move(*point)
+                await page.mouse.click(*point)
+            return await asyncio.wait_for(task, 15)
+
+        async def center(selector):
+            box = await page.locator(selector).bounding_box()
+            return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+        assert await pick(cancel=True) == ""
+        assert await pick(await center("#second")) == "Second visible line"
+        assert await pick(await center("#poster")) == "Image label"
+        assert await pick(await center("#canvas")) == "Canvas label"
+        assert await page.evaluate("window.events", isolated_context=False) == []
+
+    exercise_page(kernel, tmp_path, exercise)

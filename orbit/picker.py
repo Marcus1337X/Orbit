@@ -1,56 +1,13 @@
 import asyncio
 
 from .mouse import element_point
-
-
-# 浏览器检查模式负责高亮并拦截原始输入。返回规则时不保留 DOM 对象。
-RULE = r"""function() {
-    const el = this.nodeType === 1 ? this : this.parentElement;
-    if (!el || el.ownerDocument !== document || el.getRootNode() !== document)
-        throw Error("请在主文档中拾取元素");
-    const unique = (rule, target) => {
-        const matches = document.querySelectorAll(rule);
-        return matches.length === 1 && matches[0] === target;
-    };
-    const candidates = node => {
-        const tag = CSS.escape(node.localName);
-        const options = [];
-        for (const key of ["data-testid", "data-test", "data-qa", "id", "name",
-                           "aria-label", "placeholder", "title", "alt", "href"]) {
-            const value = node.getAttribute(key);
-            if (!value || value.length > 160 || /[\r\n]/.test(value)) continue;
-            if (key === "id") options.push("#" + CSS.escape(value));
-            else options.push(tag + "[" + key + "=" + JSON.stringify(value) + "]");
-        }
-        return options;
-    };
-    const own = candidates(el);
-    for (const rule of own) if (unique(rule, el)) return rule;
-    const tag = CSS.escape(el.localName);
-    const text = el.textContent.trim().replace(/\s+/g, " ");
-    if (text && text.length < 100 && !el.childElementCount) {
-        const matches = Array.from(document.querySelectorAll(tag))
-            .filter(node => node.textContent.trim().replace(/\s+/g, " ") === text);
-        if (matches.length === 1) return tag + ":text-is(" + JSON.stringify(text) + ")";
-    }
-    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
-        for (const scope of candidates(parent)) {
-            if (!unique(scope, parent)) continue;
-            for (const suffix of [...own, tag]) {
-                const rule = scope + " " + suffix;
-                if (unique(rule, el)) return rule;
-            }
-        }
-    }
-    for (const name of el.classList) {
-        const rule = tag + "." + CSS.escape(name);
-        if (unique(rule, el)) return rule;
-    }
-    throw Error("无法生成唯一规则，请手动填写");
-}"""
+from .selector_rules import RULE
+from .visual import picked_text
 
 
 async def inspect_element(page, ready=None, *, text=False):
+    if text:
+        return await inspect_visual_text(page, ready)
     session = await page.context.new_cdp_session(page)
     result = asyncio.get_running_loop().create_future()
 
@@ -91,18 +48,12 @@ async def inspect_element(page, ready=None, *, text=False):
         })
         response = await session.send("Runtime.callFunctionOn", {
             "objectId": obj["object"]["objectId"],
-            "functionDeclaration": """function() {
-                const el = this.nodeType === 1 ? this : this.parentElement;
-                return (el.innerText || el.placeholder || el.textContent || '').trim();
-            }""" if text else RULE,
+            "functionDeclaration": RULE,
             "returnByValue": True,
         })
         if "exceptionDetails" in response:
             raise ValueError(response["result"]["description"].splitlines()[0])
-        value = response["result"]["value"]
-        if text and not value:
-            raise ValueError("未读取到文字，请直接填写画面中的文字")
-        return value
+        return response["result"]["value"]
     finally:
         page.remove_listener("close", closed)
         page.remove_listener("framenavigated", navigated)
@@ -110,9 +61,60 @@ async def inspect_element(page, ready=None, *, text=False):
             await session.detach()
 
 
-async def verify_element(page, rule):
+async def inspect_visual_text(page, ready=None):
+    overlay = await page.evaluate_handle("""() => {
+        const dialog = document.createElement('dialog');
+        dialog.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;' +
+            'padding:0;margin:0;border:0;background:transparent;cursor:crosshair;outline:none';
+        const style = document.createElement('style');
+        style.textContent = 'dialog[data-orbit-picker]::backdrop {background:transparent}';
+        dialog.dataset.orbitPicker = '';
+        dialog.append(style);
+        let resolve;
+        const promise = new Promise(done => resolve = done);
+        const finish = point => {
+            dialog.close();
+            dialog.remove();
+            resolve(point);
+        };
+        const block = event => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        };
+        for (const type of ['pointerdown','pointerup','mousedown','mouseup','contextmenu','wheel'])
+            dialog.addEventListener(type, block);
+        dialog.addEventListener('click', event => {
+            block(event);
+            if (event.button === 0) finish([event.clientX, event.clientY]);
+        });
+        dialog.addEventListener('cancel', event => {
+            block(event);
+            finish(null);
+        });
+        document.documentElement.append(dialog);
+        dialog.showModal();
+        return {promise, cancel: () => { if (dialog.isConnected) finish(null); }};
+    }""")
+    try:
+        if ready:
+            ready.set()
+        point = await overlay.evaluate("picker => picker.promise")
+        return await picked_text(page, point) if point else ""
+    finally:
+        if not page.is_closed():
+            await overlay.evaluate("picker => picker.cancel()")
+        await overlay.dispose()
+
+
+async def verify_element(page, rule, *, actionable=True):
     async with asyncio.timeout(5):
-        await element_point(page, rule)
-        await page.locator(rule).evaluate("""el => el.animate(
-            [{outline:'3px solid #1976d2'}, {outline:'3px solid transparent'}],
-            {duration:1200}).finished.then(() => true)""")
+        locator = page.locator(rule)
+        if actionable:
+            await element_point(page, rule)
+        else:
+            if await locator.count() != 1:
+                raise ValueError("目标不存在或定位不唯一")
+            await locator.wait_for(state="visible", timeout=0)
+        await locator.evaluate("""el => {
+            el.animate([{outline:'3px solid #1976d2'}, {outline:'3px solid transparent'}], {duration:1200});
+        }""")

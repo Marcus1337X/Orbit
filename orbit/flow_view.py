@@ -5,7 +5,7 @@ from dataclasses import replace
 from sqlite3 import Error as DatabaseError
 
 from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QSize, QItemSelectionModel
-from PySide6.QtGui import QColor, QBrush, QShortcut, QKeySequence
+from PySide6.QtGui import QColor, QBrush
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QSpinBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -102,8 +102,9 @@ def bar(parent, name, height=48):
 class StepTree(QTreeWidget):
     moved = Signal()
 
-    def __init__(self):
+    def __init__(self, commands):
         super().__init__()
+        self.commands = commands
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setColumnCount(2)
         self.setHeaderHidden(True)
@@ -116,6 +117,13 @@ class StepTree(QTreeWidget):
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDragDropOverwriteMode(False)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+    def keyPressEvent(self, event):
+        if event.modifiers() == Qt.KeyboardModifier.ControlModifier and event.key() in self.commands:
+            event.accept()
+            self.commands[event.key()]()
+            return
+        super().keyPressEvent(event)
 
     def dropEvent(self, event):
         with QSignalBlocker(self):
@@ -209,13 +217,12 @@ class FlowView(QWidget):
         center.setSpacing(0)
         body.addLayout(center, 1)
         self.build_controls(center)
-        self.tree = StepTree()
-        for keys, command in (("Ctrl+C", self.copy_selected), ("Ctrl+V", self.paste_selected),
-                              ("Ctrl+Z", lambda: self.restore_history(True)),
-                              ("Ctrl+Y", lambda: self.restore_history(False))):
-            shortcut = QShortcut(QKeySequence(keys), self.tree)
-            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(command)
+        self.tree = StepTree({
+            Qt.Key.Key_C: self.copy_selected,
+            Qt.Key.Key_V: self.paste_selected,
+            Qt.Key.Key_Z: lambda: self.restore_history(True),
+            Qt.Key.Key_Y: lambda: self.restore_history(False),
+        })
         self.tree.currentItemChanged.connect(self.show_parameters)
         self.tree.itemChanged.connect(self.toggle_step)
         self.tree.customContextMenuRequested.connect(self.step_menu)

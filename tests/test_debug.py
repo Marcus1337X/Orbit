@@ -84,12 +84,13 @@ def test_multi_edit_history(qtbot, tmp_path):
         view = window.flows
         window.show()
         window.title_bar.tabs[1].click()
-        view.tree.selectAll()
-        view.copy_selected()
-        view.names.setCurrentRow(1)
         window.activateWindow()
         view.tree.setFocus()
         qtbot.waitUntil(lambda: view.tree.hasFocus())
+        view.tree.selectAll()
+        qtbot.keyClick(view.tree, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+        assert len(view.copied) == 2
+        view.names.setCurrentRow(1)
         qtbot.keyClick(view.tree, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
         assert len(view.steps) == 3
         assert not set(view.steps).intersection({first.id, second.id})

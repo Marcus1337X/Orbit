@@ -15,7 +15,10 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
         await page.set_content("""<style>button {width:100px;height:50px}</style>
             <button id="source">Start</button><button id="end">End</button>
             <script>window.events=[];for (const name of ['mousedown','mouseup','dblclick','click','contextmenu','wheel'])
-              document.addEventListener(name,e=>{events.push(name+':'+e.target.id);e.preventDefault()})
+              document.addEventListener(name, e => {
+                events.push(name+':'+e.target.id);
+                if (!e.target.closest('#region')) e.preventDefault();
+              }, {passive:false})
             </script>""")
 
         async def events():
@@ -53,7 +56,17 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
         await page.evaluate("document.body.style.height='1800px'")
         assert await FlowRun(Flow("滚动", [scroll]), lambda _: None).execute(page) == "完成"
         assert await page.evaluate("scrollY") == 120
-        await page.evaluate("window.scrollTo(0,0)")
+        await page.evaluate("""() => {
+            window.scrollTo(0, 0);
+            document.body.insertAdjacentHTML('beforeend',
+                '<div id="region" style="height:130px; width:200px; overflow:auto">' +
+                '<div style="height:640px">Scrollable area</div></div>');
+        }""")
+        scroll.inputs["selector"] = "#region"
+        assert await FlowRun(Flow("局部滚动", [scroll]), lambda _: None).execute(page) == "完成"
+        await page.wait_for_function("document.querySelector('#region').scrollTop > 0", timeout=3000)
+        assert await page.evaluate("scrollY") == 0
+        await page.evaluate("document.querySelector('#region').remove()")
         await page.evaluate("window.events=[]", isolated_context=False)
         await page.evaluate("document.body.style.marginLeft='32px'")
 
@@ -69,7 +82,8 @@ def test_mouse_browser(headless, kernel, tmp_path, monkeypatch):
             status, message = await act(action)
             assert status == "完成", message
         received = await events()
-        assert {"click:source", "dblclick:source", "contextmenu:source", "wheel:source", "mouseup:end"} <= set(received)
+        assert await page.evaluate("scrollY") == 0, received
+        assert {"click:source", "dblclick:source", "contextmenu:source", "wheel:source", "mouseup:end"} <= set(received), received
         # 以固定的识别结果验证命中、拖拽及悬停后的安全检查。实际 OCR 另测。
         calls = []
 

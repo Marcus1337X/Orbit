@@ -46,7 +46,7 @@ def test_branch_groups(qtbot, tmp_path):
         view.start()
         qtbot.waitUntil(lambda: not view.phase)
         root = view.items[branch.id]
-        assert root.child(1).text(0) == "否   ✓"
+        assert root.child(1).text(0) == "否 · 已进入"
         assert root.child(0).child(0).text(1) == "跳过"
         assert root.child(1).child(0).text(1) == "成功"
     finally:

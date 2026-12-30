@@ -86,7 +86,9 @@ class BrowserWorker(QThread):
         context = self.browsers.contexts.get(env_id)
         if not context:
             raise ValueError("环境已关闭")
-        pages = [p for p in context.pages if await p.evaluate("document.visibilityState === 'visible'")]
+        pages = context.pages
+        if len(pages) > 1:
+            pages = [p for p in pages if await p.evaluate("document.visibilityState === 'visible'")]
         if len(pages) != 1:
             raise ValueError("请仅保留一个可见的浏览器窗口")
         page = pages[0]

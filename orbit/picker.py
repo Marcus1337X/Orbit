@@ -106,6 +106,6 @@ async def inspect_element(page, ready=None):
 async def verify_element(page, rule):
     async with asyncio.timeout(5):
         await element_point(page, rule)
-        await page.locator(rule).evaluate("""el => { el.animate(
+        await page.locator(rule).evaluate("""el => el.animate(
             [{outline:'3px solid #1976d2'}, {outline:'3px solid transparent'}],
-            {duration:1200}); }""")
+            {duration:1200}).finished.then(() => true)""")

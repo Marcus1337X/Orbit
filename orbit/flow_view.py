@@ -739,7 +739,7 @@ class FlowView(QWidget):
         if self.steps[item.data(0, KEY)].kind == "if":
             for i, title in enumerate(("是", "否")):
                 taken = branch is not None and i == (0 if branch else 1)
-                item.child(i).setText(0, title + ("   ✓" if taken else ""))
+                item.child(i).setText(0, title + (" · 已进入" if taken else ""))
         item.setText(1, state)
         item.setForeground(1, QBrush(QColor(COLORS.get(state, "#64748b"))))
 
